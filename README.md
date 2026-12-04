@@ -1,0 +1,248 @@
+# lintobot
+
+A code linter whose rules are plain-language sentences answered by a **decision model** (Jev and similar). No AST rules to write: you state what must be true of a file, the model says how sure it is that it isn't.
+
+```
+lib/helper/Playwright.js  (5025 lines, 17 parts)
+Executes JavaScript inside the browser page, reads or writes files on disk
+  ❌ no deprecated methods                                99%   lines 3229–4048
+  ⚠️  no direct CDP access                                 82%   lines 3901–4480
+  ✅ no secret values exposed                            5–6%
+
+lib/helper/FileSystem.js
+Reads or writes files on disk
+  ✅ 5 rules
+
+2 files · 1 error · 1 warning · 3 notes · 18 calls · 66k tokens · $0.0028 · 1.8s
+```
+
+❌ and ⚠️ are rules that look broken, ✅ rules that hold. The plain line under a file name lists observations that are true of it.
+
+> Early version. Yes/no rules, formulas, file facts, context and large-file handling work. Composition rules, diff mode and calibration are specified in [SPEC.md](SPEC.md) but not built yet.
+
+## Install
+
+Requires Node 22+ or Bun.
+
+```bash
+npm install -g lintobot      # or run once: npx lintobot
+```
+
+Pick a model and give the provider's key, in the environment or in a `.env` file where you run it:
+
+```bash
+LINTOBOT_MODEL=openrouter/typesafe/jev-1.14
+OPENROUTER_API_KEY=...
+```
+
+Then, in any project:
+
+```bash
+lintobot init                 # writes a starter lintobot.yml for this folder
+lintobot src/                 # or: built-in rules, no config needed
+lintobot src/ --dry-run       # see what would be sent and the exact questions; nothing is sent
+```
+
+## Models
+
+`LINTOBOT_MODEL` is `<provider>/<model id>`:
+
+| `LINTOBOT_MODEL` | Key |
+|---|---|
+| `openrouter/typesafe/jev-1.14` | `OPENROUTER_API_KEY` |
+| `aimlapi/typesafe/jev-1.14` | `AIMLAPI_API_KEY` |
+| `typesafe/jev-latest` | `TYPESAFE_API_KEY` and `TYPESAFE_BASE_URL` |
+| `gateway/typesafe-ai/jev` | `AI_GATEWAY_API_KEY` |
+
+Only OpenRouter has been run against the real service so far. `LINTOBOT_API_KEY` and `LINTOBOT_BASE_URL` override the provider's defaults.
+
+## Rules
+
+`lintobot.yml`:
+
+```yaml
+model: openrouter/typesafe/jev-1.14
+
+files:
+  - pattern: "src/**/*.js"
+    rules:
+      - "file is focused on a single thing":
+          whole: true
+      - "no magic numbers"
+      - "no secret values exposed":
+          error: 0.6
+      - "comments explain intent and not the code":
+          $if!: file.comment_lines > 5
+      - "no direct database access":
+          ask: Does the code open a database connection or run a query itself?
+          criteria:
+            yes: Calls a driver or builds SQL in this file
+            no: Goes through a repository or service
+      - "file is too long":
+          error!: file.lines > 800
+```
+
+A rule is a sentence that must hold. The result is the confidence, 0 to 1, that it is **broken**.
+
+| Option | Meaning |
+|---|---|
+| `error`, `warning` | A number: threshold on the confidence (defaults 0.9 and 0.7). `false` switches that level off. Or a formula giving true/false |
+| `$if!` | Formula deciding whether the rule applies to a file; reads only `file` |
+| `except` | A glob or a list of globs: files the rule does not apply to |
+| `ask` | The question to send instead of the generated one |
+| `criteria` | `yes:` / `no:` descriptions of what counts |
+| `whole: true` | The rule is about the file as a whole: asked once, no area reported |
+| `max_lines` | Part size for this rule alone, 20 or more: it is asked on its own cutting of the file (below). Not with `whole: true` |
+| `id` | Short name, printed and usable with `--rule` |
+| `context` | Extra material for this rule (below) |
+
+**Wording matters.** A sentence starting with `no ` is asked as "does the code contain …?"; anything else as "is it true that …?". Questions where *yes* means the thing is present work best; negations and "only" / "always" work poorly. `--dry-run` shows the question as sent.
+
+`ask` changes the wording only; the sentence still decides the direction. Under a `no …` sentence a *yes* means broken, under any other sentence a *yes* means fine, so write `ask` to match.
+
+### Exceptions
+
+`except` takes a glob or a list of globs, relative to the config's folder like `pattern`. On a `files` entry, matching files are not part of the entry: none of its rules, context or settings apply to them. On a rule, only that rule skips them. Both are settled before the model is asked.
+
+```yaml
+files:
+  - pattern: "app/controllers/**/*.rb"
+    except: "app/controllers/legacy/**"
+    rules:
+      - "no magic numbers":
+          except: ["app/controllers/api/**", "**/*_concern.rb"]
+```
+
+### Info
+
+Observations about a file, in an `info:` list beside `rules:`. Nothing is wrong when one is true: all that are true of a file are printed as one dim sentence under its name, so you can see what kind of file this is, and it never changes the exit code.
+
+```yaml
+files:
+  - pattern: "src/**/*.ts"
+    rules:
+      - "no magic numbers"
+    info:
+      - "has I/O interactions"
+      - "talks to the database":
+          show: 0.8
+          ask: Does the code run a database query or open a connection?
+      - "is a large module":
+          show!: file.lines > 400
+```
+
+The confidence is how sure the model is that the statement is **true**. The statement is asked as "does the code …?" (write it starting with a verb: "launches a job", "calls a service", "is project scoped"); `ask` replaces the question, and a precise one that names what to look for scores highest. A statement is shown when the model is at least 90% sure; change that for all of them with `defaults: { info: 0.8 }` or `LINTOBOT_INFO_CONFIDENCE`. `show` sets one item's own threshold or, as `show!`, a formula over `confidence` and `file`; one that reads only `file` makes no model call. Below the threshold nothing is printed. The other options are those of a rule (`ask`, `criteria`, `$if!`, `except`, `max_lines`, `context`, `whole`, `id`), except `error` and `warning`.
+
+Info items are asked in the same calls as the rules. On a file sent in parts the percent is the highest among them; the areas where the statement holds are in the `json` and `jsonl` records. `--quiet` hides them; `json` and `jsonl` have a record `"type":"info"` for every item, with `"shown"` true or false, and the summary counts `notes`. An entry needs `rules` or `info`, either alone is enough.
+
+### Formulas
+
+The config is [scripted-yaml](https://www.npmjs.com/package/scripted-yaml): a key ending in `!` holds a FEEL formula. Formulas read `confidence` and the facts of the file:
+
+```yaml
+- "no long tangled file":
+    error!: confidence > 0.8 and file.lines > 300
+- "controllers do not import the database layer":
+    error!: some i in file.imports satisfies starts with(i, "../db")
+```
+
+`file` has `path`, `dir`, `name`, `ext`, `lines`, `code_lines`, `comment_lines`, `blank_lines`, `longest_line`, `max_depth`, `complexity`, and the lists `imports` and `exports`. A rule whose formulas never read `confidence` makes no model call.
+
+### Context
+
+Named extra material sent beside the code, at the top of the config, on a `files` entry, or on one rule:
+
+```yaml
+context:
+  style!file: docs/conventions.md
+files:
+  - pattern: "lib/helper/*.js"
+    context:
+      recent!sh: git log -5 --format=%s -- "$FILE"
+    rules:
+      - "every public command is documented in the `docs` section":
+          context:
+            docs!file: docs/helpers/$STEM.md
+```
+
+`!file` reads a file, `!sh` runs a command, plain text is sent as is. `$FILE`, `$DIR`, `$STEM`, `$EXT` describe the file being linted. Paths and commands are relative to the config's folder. Each entry is cut to 4,000 bytes. `--no-shell` turns `!sh` off.
+
+### Large files
+
+A file over 300 lines is sent in parts and the answers are squashed into one line per check: a failed check shows the line ranges of the parts that failed, a passed one the lowest–highest confidence. Change the size at the top for every file, with `max_lines` on a `files` entry for its rules, or on one rule:
+
+```yaml
+parts:
+  max_lines: 200
+files:
+  - pattern: "app/controllers/api/**_controller.rb"
+    max_lines: 600
+    rules:
+      - "thin controller"
+      - "no direct SQL":
+          max_lines: 150
+```
+
+The rule wins over the entry it is written in, the entry over the top level. Smaller parts give finer areas and catch what a large part dilutes, for more calls. Rules with the same size and context share calls; a rule with its own `max_lines` gets its own cutting and its own calls, and its `parts` and areas are counted on that cutting. The file's header shows `(N lines, M parts)` when all its checks share one cutting and `(N lines)` when they differ. `LINTOBOT_PART_LINES` overrides the top-level default only.
+
+## Without a config
+
+```bash
+LINTOBOT_RULES="no magic numbers; no secret values exposed" lintobot src/
+LINTOBOT_INFO="reads or writes files on disk; talks to the network" lintobot src/
+```
+
+With no rules at all, a built-in set applies: single focus, global state, magic numbers, comments, secrets, one export per file, logic easy to follow.
+
+Other variables: `LINTOBOT_ERROR`, `LINTOBOT_WARNING`, `LINTOBOT_PART_LINES`, `LINTOBOT_FORMAT`, `LINTOBOT_CONCURRENCY`, `LINTOBOT_CACHE_DIR`.
+
+## Command line
+
+```
+lintobot [files...]        files, folders or globs; everything in lintobot.yml when omitted
+  --format pretty|json|jsonl   pretty on a terminal, jsonl when piped
+  -o, --output <file>
+  --files <path>               relative to the project; repeatable
+  --rule <id or sentence>      a rule or an info item; repeatable
+  --dry-run
+  --quiet                      problems only
+  --no-cache                   answers are cached in .lintobot/cache/
+  --no-shell
+  --concurrency <n>
+  -c, --config <path>
+  --max-warnings <n>
+
+lintobot init [--force]    write a starter lintobot.yml into the current folder
+lintobot skill [name] [--install]  print an agent skill (lintobot, linto-lint), or write them to .claude/skills/
+```
+
+The folder of the config is the project: patterns, context paths, the cache and reported paths are relative to it, and its `.env` is loaded. The config is found like git finds a repository: the nearest `lintobot.yml` at or above the first path you name, or above where you stand.
+
+```bash
+lintobot app/controllers                  # inside the project: only that folder
+lintobot path/to/project/app/controllers  # from anywhere: same, config found above it
+lintobot path/to/project                  # the whole project
+lintobot path/to/project --files app/controllers   # paths relative to the project
+lintobot -c path/to/other-config.yml      # a config with another name
+```
+
+Naming a folder or file narrows the run to the files in it that the config's patterns match.
+
+Exit codes: `0` clean · `1` errors · `2` bad usage or config · `3` model unreachable or checks skipped.
+
+## What to expect from the model
+
+- It returns probabilities only: no explanation, no line. The area of a large file is the closest it gets.
+- Answers are stable between runs (a few points) but not calibrated: vague rules such as "no magic numbers" fire on most files until given `criteria`. Treat thresholds as something to tune on your own code.
+- Code is sent to the provider you chose. `--dry-run` lists exactly which files.
+
+## Development
+
+```bash
+bun install
+./bin/lintobot           # run from source
+bun test
+bun run build            # writes dist/cli.js for Node
+bunosh bench:clone     # CodeceptJS and the Testomat.io reporter into benchmarks/repos
+bunosh probe <file>    # five questions about one file, raw probabilities
+```

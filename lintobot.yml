@@ -1,0 +1,75 @@
+model: openrouter/typesafe/jev-1.14
+
+defaults:
+  error: 0.9
+  warning: 0.7
+  info: 0.9
+
+parts:
+  max_lines: 300
+
+ignore:
+  - "**/*.d.ts"
+
+files:
+  - pattern: "src/**/*.ts"
+    rules:
+      - "no secret values exposed"
+      - "no magic numbers"
+      - "no global state polluted"
+
+      - "file is focused on a single thing":
+          whole: true
+          warning: 0.8
+          except: "src/cli.ts"
+
+      - "no comments that restate the code":
+          $if!: file.comment_lines > 5
+          ask: Do the comments restate what the code does instead of explaining why?
+
+      - "logic is easy to follow":
+          $if!: file.complexity > 20
+
+      - "no swallowed errors":
+          ask: Does the code catch an error and ignore it without handling or reporting it?
+          max_lines: 120
+          error!: confidence > 0.9 and file.lines > 100
+          warning!: confidence > 0.7
+
+      - "file is not too long":
+          warning!: file.lines > 400
+          error!: file.lines > 800
+
+      - "lines fit the screen":
+          warning!: file.longest_line > 200
+
+    info:
+      - "reads or writes files on disk"
+      - "makes network requests":
+          ask: Does the code send an HTTP request or open a network connection?
+      - "runs shell commands":
+          show: 0.8
+          ask: Does the code start another process or run a shell command?
+      - "is a large module":
+          show!: file.lines > 300
+
+  - pattern: "src/{facts,files,rules}/**/*.ts"
+    rules:
+      - "low-level modules do not import the engine or the reports":
+          error!: some i in file.imports satisfies (starts with(i, "../engine") or starts with(i, "../report"))
+
+  - pattern: "src/report/*.ts"
+    rules:
+      - "output follows the rules in the `spec` section":
+          id: report-spec
+          warning: 0.8
+          context:
+            spec!sh: sed -n '/^### Output/,/^### Agent friendliness/p' SPEC.md
+
+  - pattern: "test/**/*.test.ts"
+    max_lines: 200
+    rules:
+      - "no tests without assertions":
+          ask: Is there a test that runs code without asserting anything about the result?
+      - "no test depends on the network":
+          ask: Does a test call a real external service over the network?

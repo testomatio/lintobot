@@ -1,0 +1,149 @@
+import { describe, expect, test } from 'bun:test'
+import { createClient, ModelError, parseResponse, requestBody } from '../src/model/client.ts'
+import { FakeClient, fakeProbability } from '../src/model/fake.ts'
+import { parseModel, type Target } from '../src/model/providers.ts'
+
+describe('LINTOBOT_MODEL', () => {
+  test('the provider is everything before the first slash', () => {
+    expect(parseModel('openrouter/typesafe/jev-1.14', { OPENROUTER_API_KEY: 'k' })).toEqual({
+      provider: 'openrouter', model: 'typesafe/jev-1.14', url: 'https://openrouter.ai/api/alpha/decisions', apiKey: 'k', wire: 'typesafe',
+    })
+    expect(parseModel('aimlapi/typesafe/jev-1.14', { AIMLAPI_API_KEY: 'k' })).toMatchObject({ url: 'https://api.aimlapi.com/v1/decisions', wire: 'typesafe' })
+    expect(parseModel('gateway/typesafe-ai/jev', { AI_GATEWAY_API_KEY: 'k' })).toMatchObject({
+      model: 'typesafe-ai/jev', url: 'https://ai-gateway.vercel.sh/v1/decisions', wire: 'openai',
+    })
+    expect(parseModel('typesafe/jev-latest', { TYPESAFE_API_KEY: 'k', TYPESAFE_BASE_URL: 'https://ts.example/' })).toMatchObject({
+      model: 'jev-latest', url: 'https://ts.example/v1/systemone',
+    })
+  })
+
+  test('LINTOBOT_API_KEY and LINTOBOT_BASE_URL override the provider', () => {
+    const env = { OPENROUTER_API_KEY: 'theirs', LINTOBOT_API_KEY: 'mine', LINTOBOT_BASE_URL: 'http://localhost:1/x' }
+    expect(parseModel('openrouter/typesafe/jev-1.14', env)).toMatchObject({ apiKey: 'mine', url: 'http://localhost:1/x' })
+  })
+
+  test('says what to set', () => {
+    expect(() => parseModel(undefined, {})).toThrow(/LINTOBOT_MODEL/)
+    expect(() => parseModel('jev', {})).toThrow(/<provider>\/<model>/)
+    expect(() => parseModel('acme/jev', {})).toThrow(/openrouter, aimlapi, typesafe, gateway/)
+    expect(() => parseModel('openrouter/', { OPENROUTER_API_KEY: 'k' })).toThrow(/<provider>\/<model>/)
+    expect(() => parseModel('openrouter/typesafe/jev-1.14', {})).toThrow(/OPENROUTER_API_KEY/)
+    expect(() => parseModel('typesafe/jev-latest', { TYPESAFE_API_KEY: 'k' })).toThrow(/TYPESAFE_BASE_URL/)
+  })
+})
+
+const typesafe: Target = { provider: 'openrouter', model: 'typesafe/jev-1.14', url: 'http://model.test/decisions', apiKey: 'k', wire: 'typesafe' }
+const gateway: Target = { ...typesafe, provider: 'gateway', model: 'typesafe-ai/jev', wire: 'openai' }
+const questions = {
+  magic: { instructions: 'Magic numbers?' },
+  secrets: { instructions: 'Secrets?', criteria: { true: 'a literal key', false: 'only names' } },
+}
+
+describe('wire formats', () => {
+  test('TypeSafe request', () => {
+    expect(requestBody(typesafe, { code: 'x' }, questions)).toEqual({
+      model: 'typesafe/jev-1.14',
+      state: { code: 'x' },
+      questions: {
+        magic: { type: 'noul', instructions: 'Magic numbers?' },
+        secrets: { type: 'noul', instructions: 'Secrets?', criteria: { true: 'a literal key', false: 'only names' } },
+      },
+    })
+  })
+
+  test('gateway request', () => {
+    expect(requestBody(gateway, { code: 'x' }, questions)).toEqual({
+      model: 'typesafe-ai/jev',
+      input: '{"code":"x"}',
+      questions: [
+        { type: 'predicate', name: 'magic', instructions: 'Magic numbers?' },
+        { type: 'predicate', name: 'secrets', instructions: 'Secrets?\nYes when: a literal key\nNo when: only names' },
+      ],
+    })
+  })
+
+  test('TypeSafe response: a refusal, a missing key or another type is not answered', () => {
+    const data = {
+      model: 'jev-1.14.0',
+      answers: { a: { type: 'noul', noul: 0.94 }, b: { type: 'refusal' }, c: { type: 'choice', noul: 0.5 }, e: { type: 'noul', noul: 7 } },
+      usage: { input_tokens: 120, output_tokens: 4, cost: 0.00001 },
+    }
+    expect(parseResponse(typesafe, data, ['a', 'b', 'c', 'd', 'e'])).toEqual({
+      answers: { a: 0.94, b: null, c: null, d: null, e: null },
+      usage: { input_tokens: 120, output_tokens: 4, cost: 0.00001 },
+      model: 'jev-1.14.0',
+    })
+  })
+
+  test('gateway response', () => {
+    const data = {
+      model: 'jev',
+      answers: [{ type: 'predicate', name: 'a', probability: 0.2 }, { type: 'refusal', name: 'b' }, { type: 'predicate', name: 'other', probability: 1 }],
+      usage: { input_tokens: 10, output_tokens: 1 },
+      provider_metadata: { gateway: { cost: '0.0004' } },
+    }
+    expect(parseResponse(gateway, data, ['a', 'b'])).toEqual({
+      answers: { a: 0.2, b: null },
+      usage: { input_tokens: 10, output_tokens: 1, cost: 0.0004 },
+      model: 'jev',
+    })
+  })
+})
+
+describe('client', () => {
+  const ok = { answers: { magic: { type: 'noul', noul: 0.9 } }, usage: { input_tokens: 5, output_tokens: 1 } }
+  const respond = (...replies: [number, unknown][]) => {
+    const requests: { url: string; init: RequestInit }[] = []
+    const send = (async (url: string, init: RequestInit) => {
+      requests.push({ url, init })
+      const [status, body] = replies[Math.min(requests.length, replies.length) - 1]
+      if (status === 0) throw new Error('connection refused')
+      return new Response(JSON.stringify(body), { status })
+    }) as unknown as typeof fetch
+    return { send, requests }
+  }
+
+  test('posts the questions with the key and reads the answers', async () => {
+    const { send, requests } = respond([200, ok])
+    const decision = await createClient(typesafe, { fetch: send }).decide({ code: 'x' }, { magic: questions.magic })
+    expect(decision).toMatchObject({ answers: { magic: 0.9 }, usage: { input_tokens: 5, output_tokens: 1 }, model: 'typesafe/jev-1.14' })
+    expect(requests[0].url).toBe('http://model.test/decisions')
+    expect((requests[0].init.headers as Record<string, string>).Authorization).toBe('Bearer k')
+    expect(JSON.parse(requests[0].init.body as string).questions.magic.type).toBe('noul')
+  })
+
+  test('tries again on 429, 5xx and a failed connection', async () => {
+    const { send, requests } = respond([429, {}], [503, {}], [0, null], [200, ok])
+    const decision = await createClient(typesafe, { fetch: send, backoffMs: 1 }).decide({}, { magic: questions.magic })
+    expect(decision.answers.magic).toBe(0.9)
+    expect(requests).toHaveLength(4)
+  })
+
+  test('gives up after its retries, with the provider message', async () => {
+    const { send, requests } = respond([500, { error: { code: 'overloaded', message: 'Try later' } }])
+    const client = createClient(typesafe, { fetch: send, backoffMs: 1, retries: 2 })
+    const error = await client.decide({}, { magic: questions.magic }).catch(e => e)
+    expect(error).toBeInstanceOf(ModelError)
+    expect(error.message).toBe('openrouter answered 500: Try later (overloaded)')
+    expect(error.status).toBe(500)
+    expect(requests).toHaveLength(3)
+  })
+
+  test('does not retry a refused request', async () => {
+    const { send, requests } = respond([401, { error: { code: 'unauthorized', message: 'Bad key' } }])
+    const error = await createClient(typesafe, { fetch: send, backoffMs: 1 }).decide({}, { magic: questions.magic }).catch(e => e)
+    expect(error.status).toBe(401)
+    expect(requests).toHaveLength(1)
+  })
+})
+
+test('the fake client is deterministic', async () => {
+  const a = await new FakeClient().decide({ code: 'x' }, { magic: questions.magic })
+  const b = await new FakeClient().decide({ code: 'x' }, { magic: questions.magic })
+  const c = await new FakeClient().decide({ code: 'y' }, { magic: questions.magic })
+  expect(a.answers).toEqual(b.answers)
+  expect(a.answers.magic).not.toBe(c.answers.magic)
+  expect(a.answers.magic).toBe(fakeProbability('Magic numbers?', { code: 'x' }))
+  expect(a.answers.magic).toBeGreaterThanOrEqual(0)
+  expect(a.answers.magic).toBeLessThanOrEqual(1)
+})

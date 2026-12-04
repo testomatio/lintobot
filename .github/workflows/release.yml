@@ -1,0 +1,38 @@
+name: Release to npm
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - run: bun install --frozen-lockfile
+
+      - name: Take the version from the release tag
+        run: npm version --no-git-tag-version --allow-same-version "${TAG#v}"
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+
+      - run: bun run typecheck
+      - run: bun test
+      - run: bun run build
+
+      - name: Publish
+        run: npm publish --access public --provenance --ignore-scripts ${{ github.event.release.prerelease && '--tag next' || '' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

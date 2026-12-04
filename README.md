@@ -246,3 +246,7 @@ bun run build            # writes dist/cli.js for Node
 bunosh bench:clone     # CodeceptJS and the Testomat.io reporter into benchmarks/repos
 bunosh probe <file>    # five questions about one file, raw probabilities
 ```
+
+### Releasing
+
+Publish a GitHub release with a tag such as `v0.2.0`. The `Release to npm` workflow takes the version from the tag, runs the type check, the tests and the build, and publishes to npm (a pre-release goes to the `next` tag). It needs an `NPM_TOKEN` secret in the repository.

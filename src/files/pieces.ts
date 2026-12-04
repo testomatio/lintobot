@@ -105,3 +105,32 @@ export function outline(text: string): string[] {
   }
   return entries
 }
+
+/** Stands between added lines that are not next to each other in the file. */
+const GAP = '...\n'
+
+/**
+ * Packs the added lines of a file into pieces of at most `maxBytes` bytes and `maxLines` lines,
+ * each with the line ranges it holds. Ranges that are apart in the file are separated by a line of dots.
+ */
+export function packAdded(hunks: (Lines & { text: string })[], maxBytes: number, maxLines = Infinity): { code: string; added: Lines[] }[] {
+  const units = hunks.flatMap(hunk => {
+    const cut = cutPieces(hunk.text, maxBytes, maxLines)
+    return lineRanges(cut).map((range, i) => ({ text: cut[i]!, start: range.start + hunk.start - 1, end: range.end + hunk.start - 1 }))
+  })
+  const pieces: { code: string; added: Lines[]; lines: number }[] = []
+  for (const unit of units) {
+    const last = pieces.at(-1)
+    const next = last?.added.at(-1)?.end === unit.start - 1
+    const more = (next ? '' : GAP) + unit.text
+    if (last && cost(last.code + more) <= maxBytes && last.lines + lineCount(unit.text) <= maxLines) {
+      last.code += more
+      last.lines += lineCount(unit.text)
+      if (next) last.added.at(-1)!.end = unit.end
+      else last.added.push({ start: unit.start, end: unit.end })
+    } else {
+      pieces.push({ code: unit.text, added: [{ start: unit.start, end: unit.end }], lines: lineCount(unit.text) })
+    }
+  }
+  return pieces.map(({ code, added }) => ({ code, added }))
+}

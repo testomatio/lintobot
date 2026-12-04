@@ -16,6 +16,8 @@ export interface Engine {
   cache?: Cache
   /** Ids or sentences of the only rules to run; empty runs all. */
   only?: string[]
+  /** In a run on a change: the lines it adds to a file, the only ones asked about. Null or absent: the whole file. */
+  added?: (file: string) => (Lines & { text: string })[] | null
 }
 
 /** What the model said about one rule over a file's pieces. */
@@ -76,7 +78,7 @@ export async function lint(files: string[], engine: Engine, reporter: Reporter):
 async function lintFile(file: string, run: Run): Promise<FileResult | null> {
   const text = fs.readFileSync(file, 'utf8')
   if (isBinary(text)) return null
-  const plan = planFile(file, text, run.config, run.only)
+  const plan = planFile(file, text, run.config, run.only, run.added?.(file) ?? undefined)
   if (!plan) return null
 
   const tallies = new Map<Rule, Tally>(plan.unasked.map(({ applied, reason }) => [applied.rule, { missing: reason, parts: [] }]))
@@ -89,7 +91,7 @@ async function lintFile(file: string, run: Run): Promise<FileResult | null> {
     const final = new Map(resolveRules(run.config, plan.facts, confidences).map(item => [item.rule, item]))
     applied = applied.map(item => final.get(item.rule) ?? item)
   }
-  return { file, lines: plan.facts.lines, parts: plan.parts, records: applied.map(item => (item.rule.info ? note : record)(file, item, tallies.get(item.rule), run.config)) }
+  return { file, lines: plan.facts.lines, parts: plan.parts, ...(plan.added !== undefined && { added: plan.added }), records: applied.map(item => (item.rule.info ? note : record)(file, item, tallies.get(item.rule), run.config)) }
 }
 
 function record(file: string, applied: Applied, tally: Tally | undefined, config: Config): CheckRecord {
@@ -156,7 +158,7 @@ async function ask(call: Call, run: Run, tallies: Map<Rule, Tally>) {
       continue
     }
     run.stats.cached++
-    tallyUp(tally(planned.applied.rule), violation(planned.asked, hit.yes), hit.model, call.lines)
+    tallyUp(tally(planned.applied.rule), violation(planned.asked, hit.yes), hit.model, call)
   }
   if (!pending.length) return
 
@@ -177,7 +179,7 @@ async function ask(call: Call, run: Run, tallies: Map<Rule, Tally>) {
         continue
       }
       run.cache?.set(key, { yes, model: decision.model })
-      tallyUp(tally(planned.applied.rule), violation(planned.asked, yes), decision.model, call.lines)
+      tallyUp(tally(planned.applied.rule), violation(planned.asked, yes), decision.model, call)
     }
   } catch (error) {
     const { status, message } = error as ModelError
@@ -186,10 +188,10 @@ async function ask(call: Call, run: Run, tallies: Map<Rule, Tally>) {
   }
 }
 
-function tallyUp(tally: Tally, confidence: number, model: string, lines?: Lines) {
+function tallyUp(tally: Tally, confidence: number, model: string, call: Call) {
   tally.confidence = Math.max(tally.confidence ?? 0, confidence)
   tally.model = model
-  if (lines) tally.parts.push({ ...lines, confidence })
+  for (const lines of call.added ?? (call.lines ? [call.lines] : [])) tally.parts.push({ ...lines, confidence })
 }
 
 /** Where the area starts: the lowest threshold on confidence the rule has, so a failed check always has one. */

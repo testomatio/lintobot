@@ -56,6 +56,8 @@ export interface FileResult {
   lines: number
   /** How many pieces the file was sent in; undefined when its checks were asked on different cuttings. */
   parts?: number
+  /** In a run on a change to an existing file: how many added lines were checked, instead of the file. */
+  added?: number
   records: ResultRecord[]
 }
 

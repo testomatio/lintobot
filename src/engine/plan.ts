@@ -2,7 +2,7 @@ import path from 'node:path'
 import { type Applied, type Config, resolveRules } from '../config/load.ts'
 import { computeFacts, type Facts } from '../facts/facts.ts'
 import { languageOf } from '../facts/language.ts'
-import { cutPieces, head, type Lines, lineRanges, outline } from '../files/pieces.ts'
+import { cutPieces, head, type Lines, lineRanges, outline, packAdded } from '../files/pieces.ts'
 import { contextFor } from './context.ts'
 import type { Question } from '../model/client.ts'
 import { type Asked, questionKey, toQuestion } from '../rules/question.ts'
@@ -20,6 +20,8 @@ export interface Call {
   planned: Planned[]
   /** The lines of the file this call is about, when the file is sent in several parts. */
   lines?: Lines
+  /** In a run on a change: the added lines this call holds, and nothing else of the file. */
+  added?: Lines[]
 }
 
 export interface FilePlan {
@@ -32,17 +34,20 @@ export interface FilePlan {
   unasked: { applied: Applied; reason: string }[]
   /** How many pieces the file is sent in; undefined when its rules are asked on different cuttings. */
   parts?: number
+  /** In a run on a change to an existing file: how many lines the change adds. Only these are asked about. */
+  added?: number
 }
 
 const MIN_CODE_BYTES = 1000
 
 /** What will be asked about a file. Null when no rule applies to it. */
-export function planFile(file: string, text: string, config: Config, only: string[] = []): FilePlan | null {
+export function planFile(file: string, text: string, config: Config, only: string[] = [], hunks?: (Lines & { text: string })[]): FilePlan | null {
   const facts = computeFacts(file, text)
-  const applied = resolveRules(config, facts).filter(
-    ({ rule }) => !only.length || only.includes(rule.sentence) || (rule.id !== undefined && only.includes(rule.id)),
-  )
-  if (!applied.length) return null
+  const applied = resolveRules(config, facts)
+    .filter(({ rule }) => !only.length || only.includes(rule.sentence) || (rule.id !== undefined && only.includes(rule.id)))
+    // Added lines cannot answer for the whole file: its facts and whole-file rules are left to a full run.
+    .filter(({ rule }) => !hunks || (rule.asksModel && !rule.whole))
+  if (!applied.length || hunks?.length === 0) return null
 
   // Rules with the same context and part size share calls; a rule whose own context cannot be read is not asked.
   const contextOf = contextFor(file, config)
@@ -73,6 +78,12 @@ export function planFile(file: string, text: string, config: Config, only: strin
   const cuttings = new Map<string, number>()
   for (const { sections, maxLines, planned } of groups.values()) {
     const state = { ...start, ...sections }
+    if (hunks) {
+      const packed = packAdded(hunks, room(state), maxLines)
+      cuttings.set(JSON.stringify(packed.map(piece => piece.added)), packed.length)
+      for (const { code, added } of packed) calls.push({ state: { ...state, code }, planned, added })
+      continue
+    }
     const pieces = cutPieces(text, room(state), maxLines)
     const ranges = lineRanges(pieces)
     cuttings.set(JSON.stringify(ranges), pieces.length)
@@ -89,7 +100,8 @@ export function planFile(file: string, text: string, config: Config, only: strin
   }
 
   const [parts = 1] = cuttings.size > 1 ? [undefined] : cuttings.values()
-  return { file, facts, applied, calls, unasked, ...(cuttings.size <= 1 && { parts }) }
+  const added = hunks?.reduce((sum, hunk) => sum + hunk.end - hunk.start + 1, 0)
+  return { file, facts, applied, calls, unasked, ...(cuttings.size <= 1 && { parts }), ...(added !== undefined && { added }) }
 }
 
 export const callBytes = (call: Call) =>

@@ -297,6 +297,7 @@ describe('--diff and --staged', () => {
     write('app/lintobot.yml', 'files:\n  - pattern: "src/**/*.js"\n    rules: ["no magic numbers"]\n')
     for (const name of ['same', 'edited', 'removed', 'later']) write(`app/src/${name}.js`, `export const ${name} = 1\n`)
     write('app/docs/notes.md', 'notes\n')
+    write('app/src/trimmed.js', 'export const trimmed = 1\nexport const extra = 2\n')
     write('other/src/outside.js', 'export const outside = 1\n')
     git('init', '-q', '-b', 'main')
     git('add', '-A')
@@ -304,6 +305,8 @@ describe('--diff and --staged', () => {
     git('checkout', '-qb', 'feature')
     write('app/src/edited.js', 'export const edited = 2\n')
     write('app/src/added.js', 'export const added = 1\n')
+    write('app/src/trimmed.js', 'export const trimmed = 1\n')
+    write('app/src/same.js', 'export const same = 1\n')
     write('app/docs/notes.md', 'more notes\n')
     write('other/src/outside.js', 'export const outside = 2\n')
     git('rm', '-q', 'app/src/removed.js')
@@ -316,6 +319,18 @@ describe('--diff and --staged', () => {
     const { code, files } = await planned(['--diff', 'main'], path.join(repo, 'app'))
     expect(code).toBe(0)
     expect(files).toEqual(['src/added.js', 'src/edited.js'])
+  })
+
+  test('only the lines a change adds are sent: a new file whole, a file that only lost lines not at all', async () => {
+    write('app/src/edited.js', 'export const edited = 2\nexport const more = 3\nexport const last = 4\n')
+    const { records } = await planned(['--diff', 'main'], path.join(repo, 'app'))
+    git('checkout', '-q', '--', 'app/src/edited.js')
+    const sent = Object.fromEntries(records.filter(record => record.type === 'plan').map(record => [record.file, record.sent[0]]))
+    expect(Object.keys(sent)).toEqual(['src/added.js', 'src/edited.js'])
+    expect(sent['src/edited.js'].added).toEqual([{ start: 1, end: 3 }])
+    expect(sent['src/added.js'].added).toBeUndefined()
+    const staged = await planned(['--staged'], path.join(repo, 'app'))
+    expect(staged.files).toEqual([])
   })
 
   test('works from the repository root and from a subfolder, and narrows to the named paths', async () => {

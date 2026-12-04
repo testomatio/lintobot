@@ -8,7 +8,7 @@ import { ConfigError, loadConfig } from './config/load.ts'
 import { Cache } from './engine/cache.ts'
 import { planFile } from './engine/plan.ts'
 import { lint } from './engine/run.ts'
-import { changedFiles, GitError, isRevision } from './files/diff.ts'
+import { changes, GitError, isRevision } from './files/diff.ts'
 import { DEFAULT_IGNORE, findFiles } from './files/find.ts'
 import { createClient, type DecisionClient } from './model/client.ts'
 import { parseModel } from './model/providers.ts'
@@ -121,7 +121,8 @@ async function main(args: string[], flags: Flags): Promise<number> {
   for (const warning of config.warnings) process.stderr.write(`warning: ${warning}\n`)
 
   const fromConfig = config.entries.every(entry => entry.patterns)
-  const changed = flags.diff || flags.staged ? new Set(changedFiles({ ref: typeof flags.diff === 'string' ? flags.diff : undefined, staged: flags.staged })) : null
+  const change = flags.diff || flags.staged ? changes({ ref: typeof flags.diff === 'string' ? flags.diff : undefined, staged: flags.staged }) : null
+  const changed = change && new Set(change.files)
   if (!fromConfig && !args.length && !changed) {
     throw new UsageError('Nothing to lint: no files were given', `Name files or folders (lintobot src/), or list patterns under files: in ${config.file}`)
   }
@@ -134,7 +135,7 @@ async function main(args: string[], flags: Flags): Promise<number> {
   const save = () => flags.output && fs.writeFileSync(flags.output, chunks.join(''))
 
   if (flags.dryRun) {
-    const plans = files.flatMap(file => planFile(file, fs.readFileSync(file, 'utf8'), config, flags.rule) ?? [])
+    const plans = files.flatMap(file => planFile(file, fs.readFileSync(file, 'utf8'), config, flags.rule, change?.added(file) ?? undefined) ?? [])
     reportPlan(plans, format, write)
     save()
     return EXIT.clean
@@ -151,7 +152,7 @@ async function main(args: string[], flags: Flags): Promise<number> {
   }
   const cache = flags.cache ? new Cache(env.LINTOBOT_CACHE_DIR || '.lintobot/cache') : undefined
   const reporter = createReporter(format, write, { quiet: flags.quiet, color: !flags.output && process.stdout.isTTY })
-  const summary = await lint(files, { config, client, cache, only: flags.rule }, reporter)
+  const summary = await lint(files, { config, client, cache, only: flags.rule, added: change?.added }, reporter)
   save()
 
   if (summary.errors > 0 || (maxWarnings !== undefined && summary.warnings > maxWarnings)) return EXIT.problems
@@ -181,8 +182,8 @@ What to expect:
     raise it or set it to false to keep it as a hint.
   It checks what a linter cannot (a comment matching its code, a function belonging in its
     file) and costs far less than a subagent. Run it from an agent hook or on a pull request:
-    lintobot --diff               what changed since the last commit
-    lintobot --diff origin/main   what this branch changes
+    lintobot --diff               lines added since the last commit
+    lintobot --diff origin/main   lines this branch adds
   Rules that must hold exactly belong in a real linter: the linto-lint skill moves them
     (lintobot skill --install).
 `
@@ -196,8 +197,8 @@ const program = new Command()
   .option('-o, --output <file>', 'write the report to a file')
   .option('--files <path>', 'file, folder or glob relative to the project, i.e. to the config (repeatable)', (value, list: string[]) => [...list, value], [])
   .option('--rule <id>', 'run only this rule, by id or sentence (repeatable)', (value, list: string[]) => [...list, value], [])
-  .option('--diff [ref]', 'only files changed since the branch left <ref> (a branch, tag or commit), uncommitted and new files included; without <ref>, since the last commit')
-  .option('--staged', 'only files staged for the next commit')
+  .option('--diff [ref]', 'only lines added since the branch left <ref> (a branch, tag or commit), uncommitted and new files included; without <ref>, since the last commit')
+  .option('--staged', 'only lines staged for the next commit')
   .option('--dry-run', 'show what would be sent to the model, send nothing')
   .option('--quiet', 'report problems only')
   .option('--no-cache', 'ask the model again for pieces already answered')

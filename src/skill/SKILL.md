@@ -24,8 +24,8 @@ lintobot                     # every file matched by lintobot.yml
 lintobot app/jobs            # only this folder or file
 lintobot src --rule "no magic numbers"
 lintobot src --dry-run       # shows the exact questions, sends nothing
-lintobot --diff              # only files changed since the last commit
-lintobot --diff origin/main  # only files this branch changes
+lintobot --diff              # only lines added since the last commit (a new file whole)
+lintobot --diff origin/main  # only lines this branch adds
 ```
 
 Needs `LINTOBOT_MODEL` and the provider's key in the environment or `.env`. Exit codes: `0` clean, `1` errors, `2` bad config, `3` model unreachable.

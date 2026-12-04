@@ -403,11 +403,11 @@ Key = hash(model id, question + criteria, state), in `.lintobot/cache/`. Unchang
 
 `--diff [ref]` / `--staged`:
 
-> Built so far: step 1 only. `--diff` alone is the working tree against the last commit, untracked files included; `--diff <ref>` is the working tree against the merge base with the ref; `--staged` is the index. A changed file is checked whole.
+> Built so far: steps 1–3. `--diff` alone is the working tree against the last commit, untracked files included; `--diff <ref>` is the working tree against the merge base with the ref; `--staged` is the index.
 
 1. Files = changed ∩ config patterns ∩ CLI globs.
-2. Facts and pieces come from the **new full file**.
-3. Checks are asked only for pieces that contain changed lines.
+2. Facts come from the **new full file**.
+3. Only the **added lines** are sent (`git diff -U0`, the `+` lines), packed into calls under the part limits, with a line of dots between lines that are apart. A new file is sent whole; a file that only lost lines is not checked. Findings carry the added line ranges as areas. `whole: true` rules and facts-only rules are not run on an existing file. Sending the pieces that contain changed lines was tried first and dropped: a one-line change reported every old problem of its 300-line piece.
 4. Composition is computed for the whole file (unchanged pieces come from cache) and reported only when a changed piece adds to a category named in the failing formula — an old problem the change did not touch stays quiet.
 
 ## 8. CLI

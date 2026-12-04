@@ -32,19 +32,56 @@ export function isRevision(ref: string): boolean {
   }
 }
 
+/** Lines a change adds to a file, as they are after the change. `start` and `end` count from 1. */
+export interface Hunk {
+  start: number
+  end: number
+  text: string
+}
+
+export interface Change {
+  /** The files the change touches and that still exist, as paths from the working directory. Deleted files are left out. */
+  files: string[]
+  /** The lines the change adds to a file; null when the whole file is new. Empty when it only removes lines. */
+  added(file: string): Hunk[] | null
+}
+
+/** The added lines of a `git diff -U0` of one file. Null for a file that did not exist before. */
+export function addedLines(patch: string): Hunk[] | null {
+  const body = patch.search(/^@@ /m)
+  if (body < 0) return []
+  if (/^--- \/dev\/null$/m.test(patch.slice(0, body))) return null
+  const hunks: Hunk[] = []
+  let lines: string[] | undefined
+  for (const line of patch.slice(body).split('\n')) {
+    const [, start, count = '1'] = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line) ?? []
+    if (start) {
+      lines = undefined
+      if (count === '0') continue
+      lines = []
+      hunks.push({ start: Number(start), end: Number(start) + Number(count) - 1, text: '' })
+    } else if (lines && line.startsWith('+')) {
+      lines.push(line.slice(1))
+      hunks.at(-1)!.text = `${lines.join('\n')}\n`
+    }
+  }
+  return hunks
+}
+
 /**
- * The files under the working directory that the change touches and that still exist, as paths from
- * the working directory. Against a ref: everything since the branch left it, committed or not, and
- * new files git does not track yet. Deleted files are left out.
+ * What a change touches under the working directory. Against a ref: everything since the branch left
+ * it, committed or not, and new files git does not track yet.
  */
-export function changedFiles(scope: DiffScope): string[] {
+export function changes(scope: DiffScope): Change {
   try {
     git(['rev-parse', '--is-inside-work-tree'])
   } catch {
     throw new GitError('--diff and --staged need a git repository', 'Run inside the repository, or name the files instead')
   }
   const names = ['diff', '--name-only', '-z', '--relative', '--diff-filter=d']
-  if (scope.staged) return list(git([...names, '--cached', '--']))
+  const patch = ['diff', '-U0', '--no-color', '--no-ext-diff', '--relative']
+  const lines = (against: string) => (file: string) => addedLines(git([...patch, against, '--', file]))
+  if (scope.staged) return { files: list(git([...names, '--cached', '--'])), added: lines('--cached') }
 
   let base = 'HEAD'
   if (scope.ref) {
@@ -55,13 +92,15 @@ export function changedFiles(scope: DiffScope): string[] {
       throw new GitError(`--diff: no common history with "${scope.ref}"`, 'A shallow clone hides it: fetch more history (git fetch --unshallow, or fetch-depth: 0 in CI)')
     }
   }
+  const untracked = list(git(['ls-files', '-z', '--others', '--exclude-standard']))
   let tracked: string[]
   try {
     tracked = list(git([...names, base, '--']))
   } catch {
     // A repository with no commit yet: everything in it is new.
-    tracked = list(git(['ls-files', '-z']))
+    return { files: [...new Set([...list(git(['ls-files', '-z'])), ...untracked])].sort(), added: () => null }
   }
-  const untracked = list(git(['ls-files', '-z', '--others', '--exclude-standard']))
-  return [...new Set([...tracked, ...untracked])].sort()
+  const fresh = new Set(untracked)
+  const added = lines(base)
+  return { files: [...new Set([...tracked, ...untracked])].sort(), added: file => (fresh.has(file) ? null : added(file)) }
 }

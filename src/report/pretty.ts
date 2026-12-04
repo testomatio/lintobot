@@ -6,6 +6,7 @@ const COLUMN = 56
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 const tokens = (n: number) => (n < 1000 ? String(n) : `${Math.round(n / 1000)}k`)
+const span = (lines: { start: number; end: number }) => (lines.start === lines.end ? `${lines.start}` : `${lines.start}–${lines.end}`)
 const percent = (confidence?: number) => (confidence === undefined ? '' : `${Math.round(confidence * 100)}%`)
 
 export function prettyReporter(write: (text: string) => void, options: { quiet?: boolean; color?: boolean } = {}): Reporter {
@@ -16,7 +17,7 @@ export function prettyReporter(write: (text: string) => void, options: { quiet?:
     `  ${icon} ${paint(label)}${value && value.padStart(Math.max(value.length + 2, COLUMN - label.length))}`
 
   const place = (record: CheckRecord) =>
-    record.areas?.length ? `   lines ${record.areas.map(area => `${area.start}–${area.end}`).join(', ')}` : ''
+    record.areas?.length ? `   ${record.areas.length === 1 && record.areas[0]!.start === record.areas[0]!.end ? 'line' : 'lines'} ${record.areas.map(span).join(', ')}` : ''
 
   const noteLabel = (record: InfoRecord) => (record.id ? `${record.statement} (${record.id})` : record.statement)
 
@@ -42,7 +43,7 @@ export function prettyReporter(write: (text: string) => void, options: { quiet?:
   }
 
   return {
-    file({ file, lines, parts, records }) {
+    file({ file, lines, parts, added, records }) {
       const checks = records.filter(record => record.type === 'check')
       const info = records.filter(record => record.type === 'info')
       const notes = noteLine(info.filter(record => record.shown && !record.skipped && !options.quiet))
@@ -57,7 +58,7 @@ export function prettyReporter(write: (text: string) => void, options: { quiet?:
         ...skipped,
       ]
       if (!rows.length) return
-      const size = parts === undefined ? color.dim(`  (${lines} lines)`) : parts > 1 ? color.dim(`  (${lines} lines, ${parts} parts)`) : ''
+      const size = added !== undefined ? color.dim(`  (${plural(added, 'added line')})`) : parts === undefined ? color.dim(`  (${lines} lines)`) : parts > 1 ? color.dim(`  (${lines} lines, ${parts} parts)`) : ''
       write(`${color.bold(file)}${size}\n${rows.join('\n')}\n\n`)
     },
     end(summary: Summary) {

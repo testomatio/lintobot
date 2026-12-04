@@ -24,6 +24,7 @@ export function reportPlan(plans: FilePlan[], format: Format, write: (text: stri
     }),
     sent: plan.calls.map(call => ({
       ...(call.lines && { lines: call.lines }),
+      ...(call.added && { added: call.added }),
       bytes: callBytes(call),
       context: Object.fromEntries(
         Object.entries(call.state).filter(([name]) => !OWN_SECTIONS.includes(name)).map(([name, text]) => [name, Buffer.byteLength(text as string)]),
@@ -47,7 +48,8 @@ export function reportPlan(plans: FilePlan[], format: Format, write: (text: stri
     write(`${record.file}\n  ${plural(record.calls, 'call')} · ${record.bytes} bytes\n`)
     for (const call of record.sent) {
       const context = Object.entries(call.context).map(([name, size]) => `${name} ${size} bytes`).join(', ')
-      const where = call.lines ? `lines ${call.lines.start}–${call.lines.end}` : 'whole file'
+      const span = (lines: { start: number; end: number }) => (lines.start === lines.end ? `${lines.start}` : `${lines.start}–${lines.end}`)
+      const where = call.added ? `added lines ${call.added.map(span).join(', ')}` : call.lines ? `lines ${span(call.lines)}` : 'whole file'
       write(`    ${where} · ${call.bytes} bytes · ${plural(call.rules.length, 'question')}${context && ` · context: ${context}`}\n`)
     }
     for (const rule of record.rules) {

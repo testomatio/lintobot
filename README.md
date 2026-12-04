@@ -49,7 +49,7 @@ lintobot --diff origin/main    # what this branch changes: on a pull request
 lintobot --staged              # what is staged: in a pre-commit hook
 ```
 
-Only changed files that the config's patterns match are checked, deleted ones are left out, and no change means no file is checked. See [Changed files only](#changed-files-only).
+Only the lines a change adds are checked, in files the config's patterns match; no change means nothing is checked. See [Changed code only](#changed-code-only).
 
 > Early version. Yes/no rules, formulas, file facts, context and large-file handling work. Composition rules, checking only the changed lines of a file, and calibration are specified in [SPEC.md](SPEC.md) but not built yet.
 
@@ -237,8 +237,8 @@ lintobot [files...]        files, folders or globs; everything in lintobot.yml w
   -o, --output <file>
   --files <path>               relative to the project; repeatable
   --rule <id or sentence>      a rule or an info item; repeatable
-  --diff [ref]                 only changed files: since the branch left <ref>, or since the last commit
-  --staged                     only files staged for the next commit
+  --diff [ref]                 only added lines: since the branch left <ref>, or since the last commit
+  --staged                     only lines staged for the next commit
   --dry-run
   --quiet                      problems only
   --no-cache                   answers are cached in .lintobot/cache/
@@ -265,16 +265,28 @@ Naming a folder or file narrows the run to the files in it that the config's pat
 
 Exit codes: `0` clean · `1` errors · `2` bad usage or config · `3` model unreachable or checks skipped.
 
-### Changed files only
+### Changed code only
 
 ```bash
-lintobot --diff                  # edited, staged and new untracked files since the last commit
-lintobot --diff origin/main      # everything since this branch left origin/main, uncommitted work included
-lintobot --staged                # what `git commit` would take
-lintobot app/jobs --diff main    # changed files inside one folder
+lintobot --diff                  # lines added since the last commit, staged or not, and new untracked files
+lintobot --diff origin/main      # lines added since this branch left origin/main, uncommitted work included
+lintobot --staged                # lines `git commit` would add
+lintobot app/jobs --diff main    # the same, inside one folder
 ```
 
-The ref is a branch, tag or commit. The changed files are narrowed by the config's patterns and by any paths you name; deleted files are left out; a whole changed file is checked, not only its changed lines. When nothing changed, nothing is checked and the exit code is `0`. It works from any folder of the repository, and when the project is a subfolder of it.
+The ref is a branch, tag or commit. The changed files are narrowed by the config's patterns and by any paths you name; deleted files are left out. When nothing changed, nothing is checked and the exit code is `0`. It works from any folder of the repository, and when the project is a subfolder of it.
+
+Only the lines the change **adds** are sent to the model, so a problem that was already in the file stays quiet:
+
+```
+src/engine/cache.ts  (3 added lines)
+  ❌ no magic numbers                                     96%   lines 41–43
+```
+
+- A changed line counts as added; a file that only lost lines is not checked. A new file is checked whole.
+- Findings name the added lines they come from.
+- Rules marked `whole: true` and rules settled from facts alone (`warning!: file.lines > 500`) are not run on an existing file: added lines cannot answer for the whole file. Conditions such as `$if!: file.lines > 100` still see the whole file.
+- A rule that says what a file must have ("has a @project attribute") reads a few added lines as a file without it. Mark such rules `whole: true`; rules about what must not appear ("no …") work on added lines as they are.
 
 `--diff <ref>` needs the commit where the branch left the ref. A shallow clone does not have it: in GitHub Actions set `fetch-depth: 0` on the checkout step.
 

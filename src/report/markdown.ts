@@ -11,21 +11,23 @@ const html = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 const plain = (text: string) => html(text).replace(/([\\`*_[\]#|~])/g, '\\$1').replace(/@(?=\w)/g, '@\u200b')
 
 const markOf = (record: ResultRecord): Mark => (record.type === 'info' ? (record.skipped ? 'skipped' : 'ok') : record.severity)
-const lines = (areas?: { start: number; end: number }[]) =>
-  areas?.length ? ` · ${areas.length === 1 && areas[0]!.start === areas[0]!.end ? 'line' : 'lines'} ${areas.map(span).join(', ')}` : ''
+const where = (areas?: { start: number; end: number }[]) => (areas?.length ? areas.map(span).join(', ') : '')
 const named = (text: string, id?: string) => (id ? `${plain(text)} (${plain(id)})` : plain(text))
+const code = (formula?: string) => (formula ? `\`${formula.replace(/\|/g, '\\|')}\`` : '')
 
-function check(record: CheckRecord): string {
+/** One row of a file's table: the mark, the check, its confidence or the reason, and the lines. */
+type Row = [mark: string, check: string, result: string, lines: string]
+
+function check(record: CheckRecord): Row {
   const label = named(record.rule, record.id)
-  if (record.severity === 'skipped') return `- ⏭️ ${label} — skipped: ${plain(record.reason ?? '')}`
-  if (record.severity === 'ok') return `- ✅ ${label}${record.min === undefined ? '' : ` — ${range(record.min, record.max ?? record.min)}`}`
+  if (record.severity === 'skipped') return ['⏭️', label, `skipped: ${plain(record.reason ?? '')}`, '']
+  if (record.severity === 'ok') return ['✅', label, record.min === undefined ? percent(record.confidence) : range(record.min, record.max ?? record.min), '']
   // A rule settled from the file's facts has no confidence: its formula says why.
-  const why = record.confidence === undefined ? (record.formula ? ` — \`${record.formula}\`` : '') : ` — ${percent(record.confidence)}`
-  return `- ${ICON[record.severity]} **${label}**${why}${lines(record.areas)}`
+  return [ICON[record.severity], `**${label}**`, record.confidence === undefined ? code(record.formula) : percent(record.confidence), where(record.areas)]
 }
 
-function composition(record: CompositionRecord): string {
-  if (record.severity === 'skipped' || !record.share) return `- ⏭️ ${named(record.rule, record.id)} — skipped: ${plain(record.reason ?? '')}`
+function composition(record: CompositionRecord): Row {
+  if (record.severity === 'skipped' || !record.share) return ['⏭️', named(record.rule, record.id), `skipped: ${plain(record.reason ?? '')}`, '']
   const { share } = record
   const names = Object.keys(share)
   const top = names.reduce((best, name) => (share[name]! > share[best]! ? name : best))
@@ -33,17 +35,25 @@ function composition(record: CompositionRecord): string {
   const title = meaning && !(top === OTHER && meaning === OTHER_DESCRIPTION) ? meaning : top
   const shares = names.filter(name => name !== top).map(name => `${plain(name)} ${percent(share[name])}`).join(', ')
   const text = `${named(title, record.id)} (${percent(share[top])})${shares && ` · ${shares}`}`
-  if (record.severity === 'ok') return `- ✅ ${text}`
+  if (record.severity === 'ok') return ['✅', text, '', '']
 
   const why = reasons(record.formula, share)
-  const said = why.length ? why.map(reason => reason.text).join(', ') : `\`${record.formula ?? ''}\``
-  const places = why.filter(reason => reason.over && record.areas?.[reason.category]?.length).map(reason => lines(record.areas![reason.category]))
-  return `- ${ICON[record.severity]} **${text}** — ${said}${places.length === 1 ? places[0] : ''}`
+  const said = why.length ? why.map(reason => reason.text).join(', ') : code(record.formula)
+  const places = why.filter(reason => reason.over && record.areas?.[reason.category]?.length).map(reason => where(record.areas![reason.category]))
+  return [ICON[record.severity], `**${text}**`, said, places.length === 1 ? places[0]! : '']
+}
+
+/** The rows as a table; the lines column is there only when a row has lines. */
+function table(rows: Row[]): string {
+  const cells = rows.some(row => row[3]) ? rows : rows.map(row => row.slice(0, 3))
+  const head = ['', 'Check', 'Confidence', 'Lines'].slice(0, cells[0]!.length)
+  const align = ['---', '---', '---:', '---'].slice(0, head.length)
+  return [head, align, ...cells].map(row => `| ${row.join(' | ')} |`).join('\n')
 }
 
 /**
  * A report for a pull request comment or a job summary: the totals, then one collapsed block per file.
- * The file's line carries the mark of its worst result; opening it lists every check. Files with problems come first.
+ * The file's line carries the mark of its worst result; opening it shows a table of every check. Files with problems come first.
  */
 export function markdownReporter(write: (text: string) => void, options: { quiet?: boolean } = {}): Reporter {
   const files: { mark: Mark; text: string }[] = []
@@ -68,10 +78,10 @@ export function markdownReporter(write: (text: string) => void, options: { quiet
     const rows = [
       ...records.filter(record => record.type === 'check').map(record => ({ record, text: check(record) })),
       ...records.filter(record => record.type === 'composition').map(record => ({ record, text: composition(record) })),
-      ...info.filter(record => record.skipped).map(record => ({ record, text: `- ⏭️ ${named(record.statement, record.id)} — skipped: ${plain(record.reason ?? '')}` })),
+      ...info.filter(record => record.skipped).map(record => ({ record, text: ['⏭️', named(record.statement, record.id), `skipped: ${plain(record.reason ?? '')}`, ''] as Row })),
     ].filter(({ record }) => !options.quiet || markOf(record) !== 'ok')
 
-    const body = [...(notes ? [`*${notes[0]!.toUpperCase()}${notes.slice(1)}*`] : []), ...(rows.length ? [rows.map(row => row.text).join('\n')] : [])]
+    const body = [...(notes ? [`*${notes[0]!.toUpperCase()}${notes.slice(1)}*`] : []), ...(rows.length ? [table(rows.map(row => row.text))] : [])]
     const summary = `<summary>${ICON[mark]} <code>${html(file)}</code> — ${tail}</summary>`
     files.push({ mark, text: `<details>\n${summary}\n\n${body.join('\n\n')}\n\n</details>\n` })
   }

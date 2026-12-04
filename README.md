@@ -346,7 +346,7 @@ Exit codes: `0` clean · `1` errors · `2` bad usage or config · `3` model unre
 
 ### Markdown report
 
-`--format markdown` writes a report for a pull request comment or a CI job summary. Each file is one collapsed line with the mark of its worst result; opening it lists every check. Files with problems come first.
+`--format markdown` writes a report for a pull request comment or a CI job summary. Each file is one collapsed line with the mark of its worst result; opening it shows a table of its checks. Files with problems come first.
 
 ```bash
 lintobot --diff origin/main --format markdown -o lintobot.md
@@ -360,9 +360,11 @@ lintobot --diff origin/main --format markdown -o lintobot.md
 
 *Reads or writes files on disk*
 
-- ✅ no secret values exposed — 4–5%
-- ❌ **no magic numbers** — 97% · lines 1–491
-- ⚠️ **no global state polluted** — 71% · lines 295–491
+|  | Check | Confidence | Lines |
+| --- | --- | ---: | --- |
+| ✅ | no secret values exposed | 4–5% |  |
+| ❌ | **no magic numbers** | 97% | 1–491 |
+| ⚠️ | **no global state polluted** | 71% | 295–491 |
 
 </details>
 

@@ -34,23 +34,29 @@ test('totals first, then one collapsed block per file, files with problems first
 
 *Reads files*
 
-- ❌ **is a @​project scoped** — 97% · lines 1–300
-- ✅ no secrets (sec) — 3–10%
-- ⚠️ **file is not too long** — \`file.lines > 500\`
+|  | Check | Confidence | Lines |
+| --- | --- | ---: | --- |
+| ❌ | **is a @\u200bproject scoped** | 97% | 1–300 |
+| ✅ | no secrets (sec) | 3–10% |  |
+| ⚠️ | **file is not too long** | \`file.lines > 500\` |  |
 
 </details>
 
 <details>
 <summary>⚠️ <code>src/new.ts</code> — 1 warning · 2 added lines</summary>
 
-- ⚠️ **no magic numbers** — 80% · line 7
+|  | Check | Confidence | Lines |
+| --- | --- | ---: | --- |
+| ⚠️ | **no magic numbers** | 80% | 7 |
 
 </details>
 
 <details>
 <summary>✅ <code>src/ok.ts</code> — 1 rule</summary>
 
-- ✅ no magic numbers
+|  | Check | Confidence |
+| --- | --- | ---: |
+| ✅ | no magic numbers | 10% |
 
 </details>
 
@@ -63,5 +69,5 @@ test('quiet leaves out clean files, passed checks and notes', () => {
   expect(text).not.toContain('src/ok.ts')
   expect(text).not.toContain('no secrets')
   expect(text).not.toContain('Reads files')
-  expect(text).toContain('- ❌ **is a @​project scoped**')
+  expect(text).toContain('| ❌ | **is a @\u200bproject scoped** | 97% | 1–300 |')
 })

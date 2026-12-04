@@ -268,6 +268,8 @@ Has I/O interactions, talks to the database
 
 ### 4.3 `composition` — what the file is made of
 
+> Built: choice questions, shares, formulas, the bar with percents, `areas` per category. Differences from the text below: `except`, `max_lines` and `ask` are also reserved keys; the weight of a piece is its lines that are not blank; no category is counted from syntax yet; in diff mode a composition runs only on new files.
+
 The file is cut into small pieces; one choice question asks which category each piece belongs to. The result is the **share of the file per category**:
 
 ```

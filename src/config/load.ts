@@ -8,6 +8,7 @@ import { CONTEXT_MARKERS, type ContextMap, contextOf } from './context.ts'
 import { RULE_KEY, withSchema } from './schema.ts'
 import { ConfigError } from './error.ts'
 import { RECOMMENDED } from './preset.ts'
+import { compositionQuestion } from '../rules/question.ts'
 
 export { ConfigError }
 
@@ -33,6 +34,16 @@ export interface Rule {
   formulas: { error?: string; warning?: string; show?: string }
   /** What scripted-yaml computes for this rule: thresholds, formulas, `$if!`. */
   options: Record<string, unknown>
+  /** Set on a composition: what the file is made of. Its `sentence` is the category names joined by `|`. */
+  composition?: Composition
+}
+
+/** A rule that measures the share of the file per category; its formulas read `share.<category>`. */
+export interface Composition {
+  /** Each category with what counts as it, for the model; empty when the name says enough. `other` is always among them. */
+  categories: Record<string, string>
+  /** The size of the pieces the file is cut into: a share is only as fine as the pieces. */
+  maxLines: number
 }
 
 export interface Entry {
@@ -77,10 +88,15 @@ export interface Config {
 }
 
 export const CONFIG_FILE = 'lintobot.yml'
-const RESERVED = ['file', 'env', 'confidence']
+const RESERVED = ['file', 'env', 'confidence', 'share']
 const OWN_KEYS = ['$dsl', 'model', 'defaults', 'ignore', 'files', 'parts', 'context']
 const COMPUTED = ['error', 'warning', 'error!', 'warning!', 'show', 'show!', '$if!', '$unless!']
 const MIN_PART_LINES = 20
+/** Keys of a composition that are not categories. */
+const COMPOSITION_KEYS = ['error!', 'warning!', '$if!', '$unless!', 'id', 'ask', 'context', 'except', 'max_lines']
+const COMPOSITION_LINES = 15
+const MIN_COMPOSITION_LINES = 5
+const CATEGORY_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 const isMap = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 /** Rules then info items: the order they have in the document formulas are computed in. */
@@ -230,12 +246,13 @@ function rulesOf(items: unknown[], config: Config, where: string, info = false):
     const keys = isMap(item) ? Object.keys(item) : []
     if (keys.length !== 1) throw new ConfigError(`${where}: a rule is a sentence, or a sentence with its options under it`)
     const [sentence] = keys
-    if (sentence === 'composition' && !info) {
-      config.warnings.push(`${where}: composition rules are not supported by this version and were skipped`)
-      continue
-    }
     const options = (item as Record<string, unknown>)[sentence] ?? {}
     if (!isMap(options)) throw new ConfigError(`${where}: the options of "${sentence}" must be a map`)
+    if (sentence === 'composition') {
+      if (info) throw new ConfigError(`${where}: a composition belongs under rules; without error! or warning! it only shows what the file is made of`)
+      rules.push(compositionOf(options, where))
+      continue
+    }
     rules.push(ruleOf(sentence, options, where, info))
   }
   return rules
@@ -272,6 +289,44 @@ function ruleOf(sentence: string, options: Record<string, unknown>, where: strin
     asksModel: true,
     formulas: {},
     options: Object.fromEntries(Object.entries(options).filter(([key]) => COMPUTED.includes(key))),
+  }
+}
+
+/** `composition:` — a map of categories, each with an optional description, beside the few keys of COMPOSITION_KEYS. */
+function compositionOf(options: Record<string, unknown>, where: string): Rule {
+  const at = `${where}: composition`
+  for (const key of ['error', 'warning']) {
+    if (key in options) throw new ConfigError(`${at}: a composition has no thresholds; write a formula, for example ${key}!: share.sql > 0.1 (a category cannot be called ${key})`)
+  }
+  const names = Object.keys(options).filter(key => !COMPOSITION_KEYS.includes(key))
+  const categories: Record<string, string> = {}
+  for (const name of names) {
+    if (!CATEGORY_NAME.test(name)) throw new ConfigError(`${at}: "${name}" is not a category name; use letters, digits and _ (raw_sql, not raw-sql)`)
+    const description = options[name]
+    if (description !== null && typeof description !== 'string') throw new ConfigError(`${at}: the description of "${name}" must be text, or left empty`)
+    categories[name] = description ?? ''
+  }
+  if (!names.length) throw new ConfigError(`${at} needs at least one category`)
+  for (const key of ['id', 'ask']) {
+    if (options[key] !== undefined && typeof options[key] !== 'string') throw new ConfigError(`${at}: ${key} must be text`)
+  }
+  const { max_lines = COMPOSITION_LINES } = options
+  if (!Number.isInteger(max_lines) || (max_lines as number) < MIN_COMPOSITION_LINES) {
+    throw new ConfigError(`${at}: max_lines must be a whole number, ${MIN_COMPOSITION_LINES} or more`)
+  }
+  const question = compositionQuestion(categories, options.ask as string | undefined)
+  return {
+    sentence: names.join('|'),
+    info: false,
+    id: options.id as string | undefined,
+    ask: options.ask as string | undefined,
+    whole: true,
+    except: strings(options.except, `${at}: except`),
+    context: contextOf(options.context, at),
+    asksModel: true,
+    formulas: {},
+    options: Object.fromEntries(Object.entries(options).filter(([key]) => COMPUTED.includes(key))),
+    composition: { categories: question.options, maxLines: max_lines as number },
   }
 }
 
@@ -318,7 +373,10 @@ function validateText(text: string, file: string, env: Config['env'], data: Reco
 }
 
 /** The config as one scripted-yaml document about one file. Rules keep their place, so results are read back by index. */
-function documentFor(config: Config, entries: Entry[], file: unknown, confidence: (rule: Rule) => number) {
+function documentFor(config: Config, entries: Entry[], file: unknown, confidence: (rule: Rule) => number, shares?: Map<Rule, Record<string, number>>) {
+  // A composition reads `share.<category>` where a check reads `confidence`; before the model answered every share is 0.
+  const measured = (rule: Rule) =>
+    rule.composition ? { share: shares?.get(rule) ?? Object.fromEntries(Object.keys(rule.composition.categories).map(name => [name, 0])) } : { confidence: confidence(rule) }
   const data = {
     ...config.top,
     file: literal(file),
@@ -326,7 +384,7 @@ function documentFor(config: Config, entries: Entry[], file: unknown, confidence
     files: entries.map((entry, n) => ({
       ...entry.conditions,
       n,
-      rules: itemsOf(entry).map((rule, i) => ({ [`r${i}`]: { ...rule.options, confidence: confidence(rule) } })),
+      rules: itemsOf(entry).map((rule, i) => ({ [`r${i}`]: { ...rule.options, ...measured(rule) } })),
     })),
   }
   try {
@@ -367,6 +425,15 @@ function inspectFormulas(config: Config) {
           throw new ConfigError(`${config.file}: "${rule.sentence}": ${key}! decides before the model is asked, so it cannot read confidence`)
         }
       }
+      if (rule.composition) {
+        for (const key of ['$if', '$unless']) {
+          if (loaded[key]?.reads.some((name: string) => name === 'share' || name.startsWith('share.'))) {
+            throw new ConfigError(`${config.file}: composition "${rule.sentence}": ${key}! decides before the model is asked, so it cannot read share`)
+          }
+        }
+        rule.formulas = { error: rule.options['error!'] as string | undefined, warning: rule.options['warning!'] as string | undefined }
+        return
+      }
       const levels = rule.info ? (['show'] as const) : (['error', 'warning'] as const)
       const formulas = levels.map(level => rule.options[`${level}!`] && loaded[level]).filter(Boolean)
       rule.formulas = Object.fromEntries(levels.map(level => [level, rule.options[`${level}!`]]))
@@ -401,12 +468,12 @@ export interface Applied {
  * The rules that apply to a file, `except` and `$if!` settled. With `confidences`, `error` and `warning` are final;
  * without, formulas that read `confidence` were computed with 0 and only say which rules exist.
  */
-export function resolveRules(config: Config, file: Facts, confidences?: Map<Rule, number>): Applied[] {
+export function resolveRules(config: Config, file: Facts, confidences?: Map<Rule, number>, shares?: Map<Rule, Record<string, number>>): Applied[] {
   const entries = config.entries.filter(entry => matches(entry, file.path))
   if (!entries.length) return []
   let resolved: any
   try {
-    resolved = documentFor(config, entries, file, rule => confidences?.get(rule) ?? 0).resolve({ vars: {} })
+    resolved = documentFor(config, entries, file, rule => confidences?.get(rule) ?? 0, shares).resolve({ vars: {} })
   } catch (error) {
     throw asConfigError(error, config)
   }

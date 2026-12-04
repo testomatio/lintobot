@@ -32,6 +32,19 @@ function aboutCode(statement: string): string {
   return /^(is|are)$/i.test(verb) ? `${SCOPE}is the code ${rest}?` : `${SCOPE}does the code have ${rest}?`
 }
 
+/** The category every composition has, so the model is never forced into a wrong one. */
+export const OTHER = 'other'
+/** What `other` means to the model when the config does not say. */
+export const OTHER_DESCRIPTION = 'None of the other options'
+
+/** What a composition asks about one small piece of a file. */
+export function compositionQuestion(categories: Record<string, string>, ask?: string): { instructions: string; options: Record<string, string> } {
+  return {
+    instructions: ask ?? `${SCOPE}which of these is most of the code?`,
+    options: { ...categories, ...(!(OTHER in categories) && { [OTHER]: OTHER_DESCRIPTION }) },
+  }
+}
+
 /** The confidence to report, from P(yes): that a rule is broken, or that an info statement is true. */
 export const violation = (asked: Asked, yes: number) => (asked.detects ? yes : 1 - yes)
 

@@ -1,5 +1,5 @@
 import { callBytes, type FilePlan } from '../engine/plan.ts'
-import { toQuestion } from '../rules/question.ts'
+import { compositionQuestion, toQuestion } from '../rules/question.ts'
 import type { Format } from './index.ts'
 
 const BYTES_PER_TOKEN = 4
@@ -18,6 +18,10 @@ export function reportPlan(plans: FilePlan[], format: Format, write: (text: stri
       const unasked = plan.unasked.find(item => item.applied.rule === rule)
       const name = rule.info ? { info: rule.sentence } : { rule: rule.sentence }
       if (unasked) return { ...name, skipped: unasked.reason }
+      if (rule.composition) {
+        const { instructions, options } = compositionQuestion(rule.composition.categories, rule.ask)
+        return { composition: rule.sentence, question: instructions, options: Object.keys(options) }
+      }
       return rule.asksModel
         ? { ...name, question: toQuestion(rule.sentence, rule.ask, rule.info).instructions }
         : { ...name, formula: rule.formulas.error ?? rule.formulas.warning ?? rule.formulas.show }
@@ -54,7 +58,8 @@ export function reportPlan(plans: FilePlan[], format: Format, write: (text: stri
     }
     for (const rule of record.rules) {
       const detail = 'skipped' in rule ? `skipped: ${rule.skipped}` : 'question' in rule ? rule.question : `formula: ${rule.formula}`
-      write(`  ${'info' in rule ? `info: ${rule.info}` : rule.rule}\n    ${detail}\n`)
+      const name = 'composition' in rule ? `composition: ${rule.composition}` : 'info' in rule ? `info: ${rule.info}` : rule.rule
+      write(`  ${name}\n    ${detail}${'options' in rule && rule.options ? `  [${rule.options.join(', ')}]` : ''}\n`)
     }
     write('\n')
   }

@@ -72,7 +72,7 @@ describe('config', () => {
   test('$if! on a files entry drops all its rules', () => {
     const config = parseConfig(CONFIG)
     expect(resolveRules(config, facts('app/models/user.rb', 3))).toEqual([])
-    expect(sentences(resolveRules(config, facts('app/models/user.rb', 30)))).toEqual(['no magic numbers'])
+    expect(sentences(resolveRules(config, facts('app/models/user.rb', 30)))).toEqual(['no magic numbers', 'code|sql'])
   })
 
   test('a threshold stays a number, a formula gives true or false from confidence and facts', () => {
@@ -96,10 +96,32 @@ describe('config', () => {
     expect(entry.rules.map(rule => rule.asksModel)).toEqual([true, true, true, true, false])
   })
 
-  test('a composition is skipped with a warning', () => {
+  test('a composition is a rule named by its categories, with `other` added and formulas over share', () => {
     const config = parseConfig(CONFIG)
-    expect(config.entries[1].rules).toHaveLength(1)
-    expect(config.warnings.join()).toContain('composition')
+    const rule = config.entries[1].rules[1]
+    expect(rule).toMatchObject({ sentence: 'code|sql', asksModel: true, formulas: { error: 'share.sql > 0.1' } })
+    expect(rule.composition).toEqual({ categories: { code: '', sql: 'Raw SQL', other: 'None of the other options' }, maxLines: 15 })
+    expect(config.warnings).toEqual([])
+
+    const file = facts('app/models/user.rb', 30)
+    const mix = (applied: ReturnType<typeof resolveRules>) => applied.find(item => item.rule === rule)!
+    expect(mix(resolveRules(config, file)).error).toBe(false)
+    expect(mix(resolveRules(config, file, undefined, new Map([[rule, { code: 0.8, sql: 0.2, other: 0 }]]))).error).toBe(true)
+    expect(mix(resolveRules(config, file, undefined, new Map([[rule, { code: 0.95, sql: 0.05, other: 0 }]]))).error).toBe(false)
+  })
+
+  test('a composition says what is wrong with it', () => {
+    const mix = (body: string, list = 'rules') => `files:\n  - pattern: "*.rb"\n    ${list}:\n      - composition:\n${body.split('\n').map(line => `          ${line}`).join('\n')}\n`
+    expect(() => parseConfig(mix('code:\nsql:\nerror!: share.sqll > 0.1'))).toThrow(/no key "sqll"/)
+    expect(() => parseConfig(mix('code:\nsql:\nerror: 0.5'))).toThrow(/has no thresholds; write a formula/)
+    expect(() => parseConfig(mix('raw-sql:\ncode:'))).toThrow(/"raw-sql" is not a category name/)
+    expect(() => parseConfig(mix('error!: file.lines > 3'))).toThrow(/needs at least one category/)
+    expect(() => parseConfig(mix('code:\nsql:\nmax_lines: 2'))).toThrow(/max_lines must be a whole number, 5 or more/)
+    expect(() => parseConfig(mix('code:\nsql:\n$if!: share.sql > 0.1'))).toThrow(/cannot read share/)
+    expect(() => parseConfig(mix('code:\nsql:', 'info'))).toThrow(/belongs under rules/)
+    const own = parseConfig(mix('code:\nother: Plumbing\nerror!: share.other > 0.3')).entries[0].rules[0]
+    expect(own.composition!.categories).toEqual({ code: '', other: 'Plumbing' })
+    expect(() => parseConfig(mix('code:\nsql: { }'))).toThrow(/description of "sql" must be text/)
   })
 
   test('an unknown name is reported with its line', () => {

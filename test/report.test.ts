@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { CheckRecord, FileResult, Summary } from '../src/engine/types.ts'
+import type { CheckRecord, CompositionRecord, FileResult, Summary } from '../src/engine/types.ts'
 import { createReporter, type Format } from '../src/report/index.ts'
 
 const check = (file: string, rule: string, severity: CheckRecord['severity'], confidence?: number, more: Partial<CheckRecord> = {}): CheckRecord => ({
@@ -113,5 +113,50 @@ describe('jsonl and json', () => {
   test('--quiet keeps problems only', () => {
     const lines = report('jsonl', { quiet: true }).trimEnd().split('\n').map(line => JSON.parse(line))
     expect(lines.map(line => line.severity ?? line.type)).toEqual(['error', 'warning', 'skipped', 'error', 'warning', 'summary'])
+  })
+})
+
+describe('composition', () => {
+  const categories = { code: '', sql: 'Raw SQL strings or query fragments', template: 'HTML built in code', other: 'None of the other options' }
+  const mix = (more: Partial<CompositionRecord>): CompositionRecord => ({ type: 'composition', file: 'app/orders.rb', rule: 'code|sql|template', severity: 'ok', categories, question: 'Q?', model: 'jev', ...more })
+  const share = { code: 0.81, sql: 0.14, template: 0.05, other: 0 }
+  const file = (record: CompositionRecord, checks: CheckRecord[] = []): FileResult => ({ file: 'app/orders.rb', lines: 120, parts: 1, records: [...checks, record] })
+  const lines = (result: FileResult, options: { quiet?: boolean } = {}) => report('pretty', options, [result]).split('\n')
+
+  test('one line: what the largest category means, its percent, then the names of the others', () => {
+    const passed = mix({ share: { code: 0.05, sql: 0.93, template: 0.02, other: 0 } })
+    expect(lines(file(passed))[1]).toBe('  ✅ Raw SQL strings or query fragments (93%)  code|template')
+  })
+
+  test('a category without a description, and `other` left as it comes, are named by their key', () => {
+    expect(lines(file(mix({ share })))[1]).toBe('  ✅ code (81%)  sql|template')
+    expect(lines(file(mix({ share: { code: 0.4, sql: 0, template: 0, other: 0.6 }, id: 'mix' })))[1]).toBe('  ✅ other (60%)  code|sql|template (mix)')
+    const own = mix({ share: { code: 0.4, sql: 0, template: 0, other: 0.6 }, categories: { ...categories, other: 'Plumbing' } })
+    expect(lines(file(own))[1]).toBe('  ✅ Plumbing (60%)  code|sql|template')
+  })
+
+  test('a failed one adds the comparison that is true and where the category is', () => {
+    const failed = mix({ severity: 'error', share, formula: 'share.sql > 0.1 or share.template > 0.5', areas: { sql: [{ start: 40, end: 54 }, { start: 90, end: 104 }], code: [{ start: 1, end: 39 }] } })
+    const out = lines(file(failed))
+    expect(out[1]).toBe('  ❌ code (81%)  sql|template  sql 14% > 10%   lines 40–54, 90–104')
+    expect(out[2]).toBe('')
+  })
+
+  test('a passed one is listed under the collapsed checks; --quiet drops it', () => {
+    const passed = file(mix({ share }), [check('app/orders.rb', 'a', 'ok', 0.1)])
+    expect(lines(passed).slice(1, 3)).toEqual(['  ✅ 1 rule', '  ✅ code (81%)  sql|template'])
+    expect(lines(passed, { quiet: true })[0]).not.toContain('app/orders.rb')
+  })
+
+  test('a share just over the limit is not printed as equal to it; another kind of formula is shown as written', () => {
+    expect(lines(file(mix({ severity: 'warning', share: { code: 0.896, sql: 0.104, other: 0 }, formula: 'share.sql > 0.1' })))[1]).toContain('sql 10.4% > 10%')
+    expect(lines(file(mix({ severity: 'error', share, formula: 'share.sql > share.template' })))[1]).toContain('share.sql > share.template')
+  })
+
+  test('skipped says why; jsonl carries the record as it is', () => {
+    const skipped = mix({ severity: 'skipped', reason: 'the model gave no answer' })
+    expect(lines(file(skipped))[1]).toContain('skipped: the model gave no answer')
+    const record = mix({ severity: 'error', share, formula: 'share.sql > 0.1' })
+    expect(JSON.parse(report('jsonl', {}, [file(record)]).split('\n')[0]!)).toEqual(record)
   })
 })

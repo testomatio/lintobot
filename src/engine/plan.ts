@@ -5,7 +5,7 @@ import { languageOf } from '../facts/language.ts'
 import { cutPieces, head, type Lines, lineRanges, outline, packAdded } from '../files/pieces.ts'
 import { contextFor } from './context.ts'
 import type { Question } from '../model/client.ts'
-import { type Asked, questionKey, toQuestion } from '../rules/question.ts'
+import { type Asked, compositionQuestion, questionKey, toQuestion } from '../rules/question.ts'
 
 export interface Planned {
   applied: Applied
@@ -22,6 +22,8 @@ export interface Call {
   lines?: Lines
   /** In a run on a change: the added lines this call holds, and nothing else of the file. */
   added?: Lines[]
+  /** For a piece of a composition: how much of the file it is, in lines that are not blank. */
+  weight?: number
 }
 
 export interface FilePlan {
@@ -53,11 +55,23 @@ export function planFile(file: string, text: string, config: Config, only: strin
   const contextOf = contextFor(file, config)
   const taken = new Set<string>()
   const unasked: FilePlan['unasked'] = []
-  const groups = new Map<string, { sections: Record<string, string>; maxLines: number; planned: Planned[] }>()
+  type Group = { sections: Record<string, string>; maxLines: number; planned: Planned[] }
+  const groups = new Map<string, Group>()
+  /** Compositions are asked on their own small pieces, apart from the checks. */
+  const mixes = new Map<string, Group>()
   for (const item of applied.filter(({ rule }) => rule.asksModel)) {
     const { sections, missing } = contextOf(item)
     if (missing) {
       unasked.push({ applied: item, reason: missing })
+      continue
+    }
+    const { composition } = item.rule
+    if (composition) {
+      const question = compositionQuestion(composition.categories, item.rule.ask)
+      const group = JSON.stringify([sections, composition.maxLines])
+      if (!mixes.has(group)) mixes.set(group, { sections, maxLines: composition.maxLines, planned: [] })
+      const key = questionKey(item.rule.id ?? item.rule.sentence, taken)
+      mixes.get(group)!.planned.push({ applied: item, key, asked: { instructions: question.instructions, detects: true }, question })
       continue
     }
     const asked = toQuestion(item.rule.sentence, item.rule.ask, item.rule.info)
@@ -97,6 +111,17 @@ export function planFile(file: string, text: string, config: Config, only: strin
       const entire = { ...withOutline, ...sections }
       calls.push({ state: { ...entire, code: head(text, room(entire)) }, planned: whole })
     }
+  }
+
+  // A share is only as fine as the pieces: small ones, without the outline, which would pull every piece towards the whole file.
+  for (const { sections, maxLines, planned } of mixes.values()) {
+    const state = { ...about, ...sections }
+    const pieces = cutPieces(text, room(state), maxLines)
+    const ranges = lineRanges(pieces)
+    pieces.forEach((code, i) => {
+      const weight = code.split('\n').filter(line => line.trim()).length
+      if (weight) calls.push({ state: { ...state, code }, planned, lines: ranges[i], weight })
+    })
   }
 
   const [parts = 1] = cuttings.size > 1 ? [undefined] : cuttings.values()

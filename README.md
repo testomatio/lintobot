@@ -51,7 +51,7 @@ lintobot --staged              # what is staged: in a pre-commit hook
 
 Only the lines a change adds are checked, in files the config's patterns match; no change means nothing is checked. See [Changed code only](#changed-code-only).
 
-> Early version. Yes/no rules, formulas, file facts, context and large-file handling work. Composition rules, checking only the changed lines of a file, and calibration are specified in [SPEC.md](SPEC.md) but not built yet.
+> Early version. Yes/no rules, formulas, file facts, context and large-file handling work. Calibration and the other items of the roadmap are specified in [SPEC.md](SPEC.md) but not built yet.
 
 ## Install
 
@@ -180,6 +180,49 @@ The config is [scripted-yaml](https://www.npmjs.com/package/scripted-yaml): a ke
 ```
 
 `file` has `path`, `dir`, `name`, `ext`, `lines`, `code_lines`, `comment_lines`, `blank_lines`, `longest_line`, `max_depth`, `complexity`, and the lists `imports` and `exports`. A rule whose formulas never read `confidence` makes no model call.
+
+### Composition
+
+A composition measures what a file is made of. You name the categories; the result is the share of the file in each, and formulas over `share` say which mix is wrong:
+
+```yaml
+files:
+  - pattern: "app/controllers/**/*.rb"
+    rules:
+      - composition:
+          code: Ordinary Ruby logic
+          sql: Raw SQL strings or query fragments
+          template: HTML or other markup built in code
+          error!: share.sql > 0.1
+          warning!: share.template > 0.05
+```
+
+```
+app/controllers/orders_controller.rb
+  ❌ Ordinary Ruby logic (51%)  sql|template  sql 31% > 10%   lines 31–45
+
+app/controllers/users_controller.rb
+  ✅ Ordinary Ruby logic (100%)  sql|template
+```
+
+One line per composition: the largest category, in the words of its description (its name when it has none), with its percent, then the names of the other categories, separated by `|`. The same names joined by `|` are the composition's name in the records and for `--rule`, unless it has an `id`. A failed one adds the comparison that is true and the lines where that category is. All the shares are in the `json` and `jsonl` record.
+
+Every key is a category and its value an optional description for the model; a name that says enough needs none. `other` is always added, so a piece is never forced into a wrong category: do not add your own `neither` or `none`. Formulas read it like any category (`error!: share.other > 0.3`), and writing `other: <description>` yourself tells the model what belongs there. Category names are identifiers: `raw_sql`, not `raw-sql`.
+
+The file is cut into pieces of about 15 lines and each is asked which category it mostly is. A share is the model's probabilities weighted by the size of the piece, so a piece that is half SQL counts as half. Shares run from 0 to 1 and add up to 1.
+
+| Key beside the categories | Meaning |
+|---|---|
+| `error!`, `warning!` | Formulas over `share.<category>` and `file`. Without either, the composition is only shown and never fails |
+| `$if!`, `except` | Which files it applies to, as on a rule |
+| `max_lines` | Piece size, 5 or more (default 15). Smaller pieces give finer shares for more calls |
+| `ask` | The question to send instead of "which of these is most of the code?" |
+| `id` | Short name, printed and usable with `--rule` |
+| `context` | Extra material, as on a rule |
+
+A composition has no `confidence` and no thresholds: `share.sql > 0.1` is the rule. Useful shapes: `share.exports > 0.9 and file.lines > 300`, `share.assertions < 0.1` for a test file, `share.state > 0.4 and share.template < 0.3` for a component.
+
+It is always listed in the report, passed or not; `--quiet` drops the passed ones. The `json` and `jsonl` record has `"type":"composition"` with `share`, and `areas`: per category, the lines of the pieces that are mostly it. One call is made per piece, so a long file costs more calls than a check does. With `--diff`, a composition is measured only on new files: added lines alone cannot say what a file is made of. It needs a provider on the TypeSafe wire (OpenRouter, AI/ML API, TypeSafe); the Vercel gateway is not supported for it yet.
 
 ### Context
 

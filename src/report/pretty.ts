@@ -1,5 +1,6 @@
 import pc from 'picocolors'
-import type { CheckRecord, InfoRecord, Reporter, Summary } from '../engine/types.ts'
+import type { CheckRecord, CompositionRecord, InfoRecord, Reporter, Summary } from '../engine/types.ts'
+import { OTHER, OTHER_DESCRIPTION } from '../rules/question.ts'
 
 /** Where the confidence ends, counted from the start of the sentence. */
 const COLUMN = 56
@@ -8,6 +9,23 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 const tokens = (n: number) => (n < 1000 ? String(n) : `${Math.round(n / 1000)}k`)
 const span = (lines: { start: number; end: number }) => (lines.start === lines.end ? `${lines.start}` : `${lines.start}–${lines.end}`)
 const percent = (confidence?: number) => (confidence === undefined ? '' : `${Math.round(confidence * 100)}%`)
+
+const COMPARISON = /share\.(\w+)\s*(>=|<=|>|<)\s*(\d*\.?\d+)/g
+const holds = (left: number, sign: string, right: number) => (sign === '>' ? left > right : sign === '>=' ? left >= right : sign === '<' ? left < right : left <= right)
+
+/**
+ * The comparisons of a formula that are true for these shares, as text: `sql 14% > 10%`.
+ * Empty for a formula that says it another way; the formula itself is shown then.
+ */
+function reasons(formula: string | undefined, share: Record<string, number>): { text: string; category: string; over: boolean }[] {
+  const found = [...(formula ?? '').matchAll(COMPARISON)].filter(([, name, sign, limit]) => name! in share && holds(share[name!]!, sign!, Number(limit)))
+  return found.map(([, name, sign, limit]) => {
+    // 10.4% over a limit of 10% must not read "10% > 10%".
+    const digits = Math.round(share[name!]! * 100) === Math.round(Number(limit) * 100) ? 1 : 0
+    const value = `${(share[name!]! * 100).toFixed(digits)}%`
+    return { text: `${name} ${value} ${sign} ${percent(Number(limit))}`, category: name!, over: sign!.startsWith('>') }
+  })
+}
 
 export function prettyReporter(write: (text: string) => void, options: { quiet?: boolean; color?: boolean } = {}): Reporter {
   const color = pc.createColors(options.color ?? false)
@@ -42,6 +60,31 @@ export function prettyReporter(write: (text: string) => void, options: { quiet?:
     }
   }
 
+  /**
+   * A composition on one line: what the largest category means, in the words of the config, with its percent,
+   * then the names of the other categories, and for a failed one the comparison that is true and where that category is.
+   */
+  function mix(record: CompositionRecord): string {
+    const id = record.id ? ` (${record.id})` : ''
+    if (record.severity === 'skipped' || !record.share) return `${row('⏭️ ', `${record.rule}${id}`, '')}  ${color.dim(`skipped: ${record.reason}`)}`
+    const { share } = record
+    const names = Object.keys(share)
+    const top = names.reduce((best, name) => (share[name]! > share[best]! ? name : best))
+    const meaning = record.categories?.[top]
+    const title = meaning && !(top === OTHER && meaning === OTHER_DESCRIPTION) ? meaning : top
+    const others = names.filter(name => name !== top && name !== OTHER).join('|')
+    const line = (icon: string, paint = (text: string) => text) => `  ${icon} ${paint(`${title} (${percent(share[top])})`)}${others && `  ${color.dim(others)}`}${id}`
+    if (record.severity === 'ok') return line('✅')
+
+    const why = reasons(record.formula, share)
+    const said = why.length ? why.map(reason => reason.text).join(', ') : (record.formula ?? '')
+    const places = why
+      .filter(reason => reason.over && record.areas?.[reason.category]?.length)
+      .map(reason => `   lines ${record.areas![reason.category]!.map(span).join(', ')}`)
+    const head = record.severity === 'error' ? line('❌', color.red) : line('⚠️ ', color.yellow)
+    return `${head}  ${said}${places.length === 1 ? places[0] : ''}`
+  }
+
   return {
     file({ file, lines, parts, added, records }) {
       const checks = records.filter(record => record.type === 'check')
@@ -52,9 +95,11 @@ export function prettyReporter(write: (text: string) => void, options: { quiet?:
         .map(record => `${row('⏭️ ', noteLabel(record), '')}  ${color.dim(`skipped: ${record.reason}`)}`)
       const clean = checks.every(record => record.severity === 'ok')
       const collapsed = checks.length ? [`  ✅ ${plural(checks.length, 'rule')}`] : []
+      const mixes = records.filter(record => record.type === 'composition')
       const rows = [
         ...notes,
         ...(clean && parts === 1 ? (options.quiet ? [] : collapsed) : checks.filter(record => !options.quiet || record.severity !== 'ok').map(line)),
+        ...mixes.filter(record => !options.quiet || record.severity !== 'ok').map(mix),
         ...skipped,
       ]
       if (!rows.length) return

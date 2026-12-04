@@ -1,14 +1,14 @@
 import fs from 'node:fs'
 import { type Applied, type Config, resolveRules, type Rule } from '../config/load.ts'
-import { type DecisionClient, ModelError } from '../model/client.ts'
-import { toQuestion, violation } from '../rules/question.ts'
+import { type Answer, type DecisionClient, ModelError } from '../model/client.ts'
+import { compositionQuestion, toQuestion, violation } from '../rules/question.ts'
 import type { Lines } from '../files/pieces.ts'
 import { areas, type Part } from './areas.ts'
 import { Cache } from './cache.ts'
 import { type Call, type Planned, planFile } from './plan.ts'
 import { pool } from './pool.ts'
 import { verdict } from './severity.ts'
-import type { CheckRecord, FileResult, InfoRecord, Reporter, Summary } from './types.ts'
+import type { CheckRecord, CompositionRecord, FileResult, InfoRecord, Reporter, Summary } from './types.ts'
 
 export interface Engine {
   config: Config
@@ -29,6 +29,13 @@ interface Tally {
   model?: string
   /** One entry per answered piece of a file sent in several parts. */
   parts: Part[]
+  /** For a composition: the answered pieces, each with its weight and the probability of every category. */
+  mix?: Piece[]
+}
+
+interface Piece extends Lines {
+  weight: number
+  probabilities: Record<string, number>
 }
 
 interface Run extends Engine {
@@ -84,14 +91,64 @@ async function lintFile(file: string, run: Run): Promise<FileResult | null> {
   const tallies = new Map<Rule, Tally>(plan.unasked.map(({ applied, reason }) => [applied.rule, { missing: reason, parts: [] }]))
   await Promise.all(plan.calls.map(call => ask(call, run, tallies)))
 
+  // A composition with a piece left unanswered has no shares: they would describe another file.
+  const shares = new Map<Rule, Record<string, number>>()
+  for (const [rule, tally] of tallies) {
+    if (rule.composition && tally.mix?.length && tally.missing === undefined) shares.set(rule, sharesOf(rule, tally.mix))
+  }
+
   let applied = plan.applied
   if (applied.some(({ rule }) => rule.formulas.error || rule.formulas.warning || rule.formulas.show)) {
     const confidences = new Map<Rule, number>()
     for (const [rule, tally] of tallies) if (tally.confidence !== undefined) confidences.set(rule, tally.confidence)
-    const final = new Map(resolveRules(run.config, plan.facts, confidences).map(item => [item.rule, item]))
+    const final = new Map(resolveRules(run.config, plan.facts, confidences, shares).map(item => [item.rule, item]))
     applied = applied.map(item => final.get(item.rule) ?? item)
   }
-  return { file, lines: plan.facts.lines, parts: plan.parts, ...(plan.added !== undefined && { added: plan.added }), records: applied.map(item => (item.rule.info ? note : record)(file, item, tallies.get(item.rule), run.config)) }
+  const records = applied.map(item => {
+    if (item.rule.composition) return composition(file, item, tallies.get(item.rule), shares.get(item.rule))
+    return (item.rule.info ? note : record)(file, item, tallies.get(item.rule), run.config)
+  })
+  return { file, lines: plan.facts.lines, parts: plan.parts, ...(plan.added !== undefined && { added: plan.added }), records }
+}
+
+/** share[c] = Σ over pieces (weight × P(c | piece)) / Σ weight. A piece that is half SQL, half code counts as half each. */
+function sharesOf(rule: Rule, pieces: Piece[]): Record<string, number> {
+  const total = pieces.reduce((sum, piece) => sum + piece.weight, 0)
+  const share = Object.fromEntries(Object.keys(rule.composition!.categories).map(name => [name, 0]))
+  for (const piece of pieces) {
+    const sum = Object.keys(share).reduce((all, name) => all + (piece.probabilities[name] ?? 0), 0)
+    if (!sum) continue
+    for (const name of Object.keys(share)) share[name]! += ((piece.probabilities[name] ?? 0) / sum) * (piece.weight / total)
+  }
+  return Object.fromEntries(Object.entries(share).map(([name, value]) => [name, round(value)]))
+}
+
+const topPick = (piece: Piece) => Object.entries(piece.probabilities).reduce((best, entry) => (entry[1] > best[1] ? entry : best))[0]
+
+function composition(file: string, applied: Applied, tally: Tally | undefined, share: Record<string, number> | undefined): CompositionRecord {
+  const { rule } = applied
+  const base = { type: 'composition' as const, file, rule: rule.sentence, ...(rule.id && { id: rule.id }) }
+  const question = compositionQuestion(rule.composition!.categories, rule.ask).instructions
+  if (!share || !tally?.mix) {
+    return { ...base, severity: 'skipped', question, ...(tally?.model && { model: tally.model }), reason: tally?.missing ?? 'the file has no code to ask about' }
+  }
+  const severity = applied.error === true ? 'error' : applied.warning === true ? 'warning' : 'ok'
+  const where: Record<string, Lines[]> = {}
+  for (const name of Object.keys(share)) {
+    const mostly = areas(tally.mix.map(piece => ({ start: piece.start, end: piece.end, confidence: topPick(piece) === name ? 1 : 0 })), 1)
+    if (mostly.length) where[name] = mostly
+  }
+  return {
+    ...base,
+    severity,
+    share,
+    categories: rule.composition!.categories,
+    areas: where,
+    pieces: tally.mix.length,
+    question,
+    ...(severity !== 'ok' && { formula: rule.formulas[severity] }),
+    ...(tally.model && { model: tally.model }),
+  }
 }
 
 function record(file: string, applied: Applied, tally: Tally | undefined, config: Config): CheckRecord {
@@ -149,16 +206,23 @@ async function ask(call: Call, run: Run, tallies: Map<Rule, Tally>) {
   const tally = (rule: Rule) => tallies.get(rule) ?? tallies.set(rule, { parts: [] }).get(rule)!
   const state = JSON.stringify(call.state)
   const pending: { planned: Planned; key: string }[] = []
+  const count = (planned: Planned, answer: Answer, model: string) => {
+    const into = tally(planned.applied.rule)
+    if (typeof answer === 'number') return tallyUp(into, violation(planned.asked, answer), model, call)
+    into.model = model
+    ;(into.mix ??= []).push({ ...call.lines!, weight: call.weight ?? 1, probabilities: answer })
+  }
 
   for (const planned of call.planned) {
     const key = Cache.key(run.client.model, planned.question, state)
     const hit = run.cache?.get(key)
-    if (!hit) {
+    const known = planned.question.options ? hit?.options : hit?.yes
+    if (!hit || known === undefined) {
       pending.push({ planned, key })
       continue
     }
     run.stats.cached++
-    tallyUp(tally(planned.applied.rule), violation(planned.asked, hit.yes), hit.model, call)
+    count(planned, known, hit.model)
   }
   if (!pending.length) return
 
@@ -173,13 +237,14 @@ async function ask(call: Call, run: Run, tallies: Map<Rule, Tally>) {
     run.stats.tokens += decision.usage.input_tokens + decision.usage.output_tokens
     if (decision.usage.cost !== undefined) run.stats.cost = (run.stats.cost ?? 0) + decision.usage.cost
     for (const { planned, key } of pending) {
-      const yes = decision.answers[planned.key]
-      if (yes === null || yes === undefined) {
+      const answer = decision.answers[planned.key]
+      const choice = planned.question.options !== undefined
+      if (answer === null || answer === undefined || (typeof answer === 'object') !== choice) {
         tally(planned.applied.rule).missing = 'the model gave no answer'
         continue
       }
-      run.cache?.set(key, { yes, model: decision.model })
-      tallyUp(tally(planned.applied.rule), violation(planned.asked, yes), decision.model, call)
+      run.cache?.set(key, typeof answer === 'object' ? { options: answer, model: decision.model } : { yes: answer, model: decision.model })
+      count(planned, answer, decision.model)
     }
   } catch (error) {
     const { status, message } = error as ModelError

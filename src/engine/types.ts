@@ -49,7 +49,32 @@ export interface InfoRecord {
   reason?: string
 }
 
-export type ResultRecord = CheckRecord | InfoRecord
+/**
+ * What a file is made of: the share of each category, 0 to 1, adding up to 1. It is a problem only
+ * when the composition has an `error!` or `warning!` formula and that formula gave true.
+ */
+export interface CompositionRecord {
+  type: 'composition'
+  file: string
+  /** The category names joined by `|`. */
+  rule: string
+  id?: string
+  severity: Severity
+  share?: Record<string, number>
+  /** What each category means, as written in the config; empty when only its name was given. */
+  categories?: Record<string, string>
+  /** Per category, the lines of the pieces that are mostly it, neighbouring pieces merged. */
+  areas?: Record<string, Lines[]>
+  /** How many pieces of the file were asked about. */
+  pieces?: number
+  question?: string
+  /** The formula that gave the severity. */
+  formula?: string
+  model?: string
+  reason?: string
+}
+
+export type ResultRecord = CheckRecord | InfoRecord | CompositionRecord
 
 export interface FileResult {
   file: string

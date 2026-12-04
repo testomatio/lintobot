@@ -59,6 +59,17 @@ files:
   - `whole: true`: the rule is about the file as a whole
 - A key ending in `!` is a formula over `confidence` and `file` (`lines`, `complexity`, `imports`, `path`, …): `error!: confidence > 0.8 and file.lines > 300`. `$if!:` decides whether the rule applies. A formula that does not read `confidence` makes no model call.
 
+A `composition` measures what a file is made of. Each key is a category with an optional description; formulas over `share.<category>` (0 to 1) decide when the mix is wrong. `other` is always added and readable as `share.other`. With no formula it is only shown:
+
+```yaml
+      - composition:
+          code:
+          sql: Raw SQL strings or query fragments
+          error!: share.sql > 0.1
+```
+
+The report prints one line: the description of the largest category with its percent, the names of the others and, when it fails, the comparison that is true and the lines where that category is. Every share is in the `jsonl` record, so write descriptions that read well as a statement about the file.
+
 A good start for any code file is a few basic checks, then the project's own intentions on top:
 
 ```yaml

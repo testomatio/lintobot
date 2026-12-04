@@ -9,7 +9,7 @@ import { planFile } from '../src/engine/plan.ts'
 import { pool } from '../src/engine/pool.ts'
 import { lint } from '../src/engine/run.ts'
 import { verdict } from '../src/engine/severity.ts'
-import type { CheckRecord, FileResult, Reporter, Summary } from '../src/engine/types.ts'
+import type { CheckRecord, CompositionRecord, FileResult, Reporter, Summary } from '../src/engine/types.ts'
 import { lineRanges } from '../src/files/pieces.ts'
 import { type FakeAnswer, FakeClient } from '../src/model/fake.ts'
 
@@ -262,4 +262,88 @@ test('error: false switches the error level off and keeps the warning', () => {
   const rule = { rule: { asksModel: true, formulas: {} }, error: false, warning: undefined } as never
   expect(verdict(rule, 0.99, { error: 0.9, warning: 0.7 }).severity).toBe('warning')
   expect(verdict(rule, 0.5, { error: 0.9, warning: 0.7 }).severity).toBe('ok')
+})
+
+describe('composition', () => {
+  const SQL = '  db.execute("SELECT * FROM users")\n'
+  const CODE = '  total = total + 1\n'
+  /** 40 lines: lines 1-10 SQL, the rest code. Pieces of 10 lines. */
+  const FILE = SQL.repeat(10) + CODE.repeat(30)
+  const config = (formulas = '') => `files:
+  - pattern: "*.rb"
+    rules:
+      - composition:
+          code:
+          sql: Raw SQL strings
+          max_lines: 10
+${formulas}`
+  const bySight: FakeAnswer = (_key, question, state) => {
+    if (!question.options) return 0.1
+    return state.code.includes('SELECT') ? { code: 0.2, sql: 0.8, other: 0 } : { code: 1, sql: 0, other: 0 }
+  }
+  const mix = (records: unknown[]) => records.find(record => (record as CompositionRecord).type === 'composition') as CompositionRecord
+
+  test('shares are the probabilities weighted by the size of each piece', async () => {
+    write('a.rb', FILE)
+    const { client, records, summary } = await run(['a.rb'], {}, bySight, { config: config() })
+    expect(client.calls).toHaveLength(4)
+    expect(client.calls[0].questions.code_sql).toMatchObject({ options: { code: '', sql: 'Raw SQL strings', other: 'None of the other options' } })
+    expect(client.calls[0].state.outline).toBeUndefined()
+    expect(mix(records)).toMatchObject({
+      rule: 'code|sql',
+      severity: 'ok',
+      share: { code: 0.8, sql: 0.2, other: 0 },
+      areas: { sql: [{ start: 1, end: 10 }], code: [{ start: 11, end: 40 }] },
+      pieces: 4,
+    })
+    expect(summary).toMatchObject({ errors: 0, warnings: 0, skipped: 0 })
+  })
+
+  test('a formula over share gives the severity, with file facts beside it', async () => {
+    write('a.rb', FILE)
+    const error = await run(['a.rb'], {}, bySight, { config: config('          error!: share.sql > 0.1 and file.lines > 20\n') })
+    expect(mix(error.records)).toMatchObject({ severity: 'error', formula: 'share.sql > 0.1 and file.lines > 20' })
+    expect(error.summary.errors).toBe(1)
+    const warning = await run(['a.rb'], {}, bySight, { config: config('          error!: share.sql > 0.5\n          warning!: share.code < 0.9\n') })
+    expect(mix(warning.records)).toMatchObject({ severity: 'warning', formula: 'share.code < 0.9' })
+  })
+
+  test('blank lines weigh nothing and a blank piece is not asked', async () => {
+    write('a.rb', SQL.repeat(10) + '\n'.repeat(10) + CODE.repeat(10))
+    const { client, records } = await run(['a.rb'], {}, bySight, { config: config() })
+    expect(client.calls).toHaveLength(2)
+    expect(mix(records).share).toEqual({ code: 0.6, sql: 0.4, other: 0 })
+  })
+
+  test('checks keep their own cutting and share nothing with the composition', async () => {
+    write('a.rb', FILE)
+    const { client, results, rule } = await run(['a.rb'], {}, bySight, { config: `${config()}      - "no magic numbers"\n` })
+    expect(client.calls).toHaveLength(5)
+    expect(results[0]!.parts).toBe(1)
+    expect(rule('no magic numbers')).toMatchObject({ severity: 'ok', confidence: 0.1 })
+  })
+
+  test('a piece without an answer leaves the composition skipped, never measured on the rest', async () => {
+    write('a.rb', FILE)
+    const { records, summary } = await run(['a.rb'], {}, (_key, _question, state) => (state.code.includes('SELECT') ? null : { code: 1, sql: 0, other: 0 }), { config: config('          error!: share.sql > 0.1\n') })
+    expect(mix(records)).toMatchObject({ severity: 'skipped', reason: 'the model gave no answer' })
+    expect(mix(records).share).toBeUndefined()
+    expect(summary.skipped).toBe(1)
+  })
+
+  test('answers come from the cache on the second run', async () => {
+    write('a.rb', FILE)
+    const cache = new Cache('.cache')
+    const first = await run(['a.rb'], {}, bySight, { config: config(), cache })
+    const second = await run(['a.rb'], {}, bySight, { config: config(), cache })
+    expect(second.client.calls).toHaveLength(0)
+    expect(second.summary.cached).toBe(4)
+    expect(mix(second.records).share).toEqual(mix(first.records).share)
+  })
+
+  test('--dry-run plans one call per piece', () => {
+    const plan = planFile('a.rb', FILE, parseConfig(config()))!
+    expect(plan.calls.map(call => call.lines)).toEqual([{ start: 1, end: 10 }, { start: 11, end: 20 }, { start: 21, end: 30 }, { start: 31, end: 40 }])
+    expect(plan.calls.every(call => call.weight === 10)).toBe(true)
+  })
 })

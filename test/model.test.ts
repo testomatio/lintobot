@@ -147,3 +147,21 @@ test('the fake client is deterministic', async () => {
   expect(a.answers.magic).toBeGreaterThanOrEqual(0)
   expect(a.answers.magic).toBeLessThanOrEqual(1)
 })
+
+describe('choice questions', () => {
+  const mix = { mix: { instructions: 'Which is most of the code?', options: { code: '', sql: 'Raw SQL', other: 'None of the other options' } } }
+
+  test('TypeSafe: options go as criteria, the answer is a probability per option', () => {
+    expect(requestBody(typesafe, { code: 'x' }, mix)).toEqual({
+      model: 'typesafe/jev-1.14',
+      state: { code: 'x' },
+      questions: { mix: { type: 'choice', instructions: 'Which is most of the code?', criteria: mix.mix.options } },
+    })
+    const body = { answers: { mix: { type: 'choice', choice: 'sql', probabilities: { code: 0.14, sql: 0.86, other: 0 }, confidence: 0.81 } } }
+    expect(parseResponse(typesafe, body, ['mix']).answers).toEqual({ mix: { code: 0.14, sql: 0.86, other: 0 } })
+  })
+
+  test('the gateway wire does not carry them yet, and says so', () => {
+    expect(() => requestBody(gateway, { code: 'x' }, mix)).toThrow(/composition rules are not supported through the gateway provider yet/)
+  })
+})

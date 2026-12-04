@@ -4,7 +4,12 @@ import type { Target } from './providers.ts'
 export interface Question {
   instructions: string
   criteria?: { true: string; false: string }
+  /** A choice question: the options by name, each with what counts as it (may be empty). Without it the question is yes/no. */
+  options?: Record<string, string>
 }
+
+/** P(yes) of a yes/no question, or the probability of every option of a choice question. */
+export type Answer = number | Record<string, number>
 
 export interface Usage {
   input_tokens: number
@@ -13,8 +18,8 @@ export interface Usage {
 }
 
 export interface Decision {
-  /** P(yes) per question key; null when the model did not answer it. */
-  answers: Record<string, number | null>
+  /** The answer per question key; null when the model did not answer it. */
+  answers: Record<string, Answer | null>
   usage: Usage
   model: string
   ms: number
@@ -57,6 +62,7 @@ const openaiResponse = z.object({
 })
 
 const noul = z.object({ type: z.literal('noul'), noul: z.number().min(0).max(1) })
+const choice = z.object({ type: z.literal('choice'), probabilities: z.record(z.string(), z.number().min(0).max(1)) })
 const predicate = z.object({ type: z.literal('predicate'), name: z.string(), probability: z.number().min(0).max(1) })
 
 export function requestBody(target: Target, state: unknown, questions: Record<string, Question>): unknown {
@@ -67,10 +73,15 @@ export function requestBody(target: Target, state: unknown, questions: Record<st
       questions: Object.fromEntries(
         Object.entries(questions).map(([key, q]) => [
           key,
-          { type: 'noul', instructions: q.instructions, ...(q.criteria && { criteria: q.criteria }) },
+          q.options
+            ? { type: 'choice', instructions: q.instructions, criteria: q.options }
+            : { type: 'noul', instructions: q.instructions, ...(q.criteria && { criteria: q.criteria }) },
         ]),
       ),
     }
+  }
+  if (Object.values(questions).some(q => q.options)) {
+    throw new ModelError(`composition rules are not supported through the ${target.provider} provider yet`)
   }
   return {
     model: target.model,
@@ -85,7 +96,7 @@ export function requestBody(target: Target, state: unknown, questions: Record<st
 
 /** A refusal, a missing key or an unexpected answer type is null: not answered. */
 export function parseResponse(target: Target, data: unknown, keys: string[]): Omit<Decision, 'ms'> {
-  const answers: Record<string, number | null> = Object.fromEntries(keys.map(key => [key, null]))
+  const answers: Record<string, Answer | null> = Object.fromEntries(keys.map(key => [key, null]))
   const usage = (u: z.infer<typeof usageShape>, cost?: number): Usage => ({
     input_tokens: u?.input_tokens ?? 0,
     output_tokens: u?.output_tokens ?? 0,
@@ -97,6 +108,8 @@ export function parseResponse(target: Target, data: unknown, keys: string[]): Om
     for (const key of keys) {
       const answer = noul.safeParse(body.answers[key])
       if (answer.success) answers[key] = answer.data.noul
+      const picked = choice.safeParse(body.answers[key])
+      if (picked.success) answers[key] = picked.data.probabilities
     }
     return { answers, usage: usage(body.usage), model: body.model ?? target.model }
   }

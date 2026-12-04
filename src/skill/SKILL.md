@@ -12,6 +12,7 @@ A linter whose rules are plain sentences: `lintobot.yml` describes what good cod
 - **Rules are intentions, not laws.** They say what the team would like to see in the code. A rule that must hold exactly and can be read from syntax belongs in the real linter: `/linto-lint` moves it there.
 - **Results are signals, not problems.** A finding is advice to look, never a call to action. Pass it to an agent or a person to review: read the code, judge it against the sentence, then fix it or dismiss it. Never fix code just to silence a finding.
 - **Not deterministic.** The same file can score a few points differently between runs, and the scores are not calibrated. Nothing here is strict.
+- **It can say what a file is for.** A `composition` names the purposes a file may have, reports which one each file serves, and fails the file with the wrong one.
 - **Between a linter and a subagent.** It checks what a linter cannot (does a comment match the code, does a function belong in this file, is the file about one thing) and is much faster and cheaper than a subagent reading the file.
 - **Flexible.** Each rule has its own thresholds: lower `error` to enforce a rule harder, raise it or set it to `false` to keep the rule as a quiet hint.
 
@@ -66,6 +67,21 @@ A `composition` measures what a file is made of. Each key is a category with an 
           code:
           sql: Raw SQL strings or query fragments
           error!: share.sql > 0.1
+```
+
+The strongest use is the **purpose of a file**: make the categories the purposes a file in this folder may have, each described as a statement about the file, and fail the file that serves the wrong one.
+
+```yaml
+  - pattern: "app/controllers/projects/**/*.rb"
+    rules:
+      - composition:
+          project: focused on a single Project and has a @project instance
+          nonproject: works across projects or without any project
+          error!: share.project < 0.7      # or cap the catch-all: share.other > 0.7
+```
+
+```
+  ❌ works across projects or without any project (64%)  project  project 31% < 70%
 ```
 
 The report prints one line: the description of the largest category with its percent, the names of the others and, when it fails, the comparison that is true and the lines where that category is. Every share is in the `jsonl` record, so write descriptions that read well as a statement about the file.

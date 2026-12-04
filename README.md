@@ -24,6 +24,7 @@ Reads or writes files on disk
 
 `lintobot.yml` is where you describe what good code is for you. Its rules are **intentions**, the code you would like to see, not laws.
 
+- **It knows what a file is for.** Name the purposes a file may have and lintobot says which one it serves, and fails the file that serves the wrong one: a job doing a controller's work, a project-scoped controller that is not about one project. See [Composition](#composition).
 - **Smarter than a linter, cheaper than an agent.** It can tell whether a comment matches the code under it, whether a function belongs in its file, whether a file is about one thing. It answers in a fraction of the time and cost of a subagent reading the same file.
 - **Signals, not problems.** A finding is advice to look, not a call to action. Hand findings to an agent or a reviewer, who reads the code and decides whether there is anything to fix.
 - **Not deterministic.** The answer is a probability; it can move a few points between runs. Results are not strict and should not be read as proof.
@@ -221,6 +222,41 @@ The file is cut into pieces of about 15 lines and each is asked which category i
 | `context` | Extra material, as on a rule |
 
 A composition has no `confidence` and no thresholds: `share.sql > 0.1` is the rule. Useful shapes: `share.exports > 0.9 and file.lines > 300`, `share.assertions < 0.1` for a test file, `share.state > 0.4 and share.template < 0.3` for a component.
+
+#### The purpose of a file
+
+The categories do not have to be kinds of code. Make them the **purposes** a file may have, described as statements about the file, and a composition tells you what each file is for, and fails the ones in the wrong place:
+
+```yaml
+files:
+  - pattern: "app/controllers/projects/**/*.rb"
+    rules:
+      - composition:
+          project: focused on a single Project and has a @project instance
+          nonproject: works across projects or without any project
+          error!: share.project < 0.7
+
+  - pattern: "app/jobs/**_job.rb"
+    rules:
+      - composition:
+          bulk: processes many records in batches
+          external: calls an outside service or API
+          io: reads or writes files
+          error!: share.other > 0.7      # a job that does none of the things a job is for
+```
+
+```
+app/controllers/projects/runs_controller.rb
+  ✅ focused on a single Project and has a @project instance (93%)  nonproject
+
+app/controllers/projects/search_controller.rb
+  ❌ works across projects or without any project (64%)  project  project 31% < 70%
+
+app/jobs/cleanup_job.rb
+  ❌ other (94%)  bulk|external|io  other 94% > 70%   lines 1–47
+```
+
+The report reads as a sentence about the file because the largest category is printed by its description, so write descriptions that way. Two ways to fail a wrong purpose: require the right one (`share.project < 0.7`) or cap the catch-all (`share.other > 0.7`). With no formula at all you get a map of what every file is for and nothing fails.
 
 It is always listed in the report, passed or not; `--quiet` drops the passed ones. The `json` and `jsonl` record has `"type":"composition"` with `share`, and `areas`: per category, the lines of the pieces that are mostly it. One call is made per piece, so a long file costs more calls than a check does. With `--diff`, a composition is measured only on new files: added lines alone cannot say what a file is made of. It needs a provider on the TypeSafe wire (OpenRouter, AI/ML API, TypeSafe); the Vercel gateway is not supported for it yet.
 

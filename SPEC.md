@@ -403,6 +403,8 @@ Key = hash(model id, question + criteria, state), in `.lintobot/cache/`. Unchang
 
 `--diff [ref]` / `--staged`:
 
+> Built so far: step 1 only. `--diff` alone is the working tree against the last commit, untracked files included; `--diff <ref>` is the working tree against the merge base with the ref; `--staged` is the index. A changed file is checked whole.
+
 1. Files = changed ∩ config patterns ∩ CLI globs.
 2. Facts and pieces come from the **new full file**.
 3. Checks are asked only for pieces that contain changed lines.

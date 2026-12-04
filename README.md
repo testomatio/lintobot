@@ -20,7 +20,38 @@ Reads or writes files on disk
 
 ❌ and ⚠️ are rules that look broken, ✅ rules that hold. The plain line under a file name lists observations that are true of it.
 
-> Early version. Yes/no rules, formulas, file facts, context and large-file handling work. Composition rules, diff mode and calibration are specified in [SPEC.md](SPEC.md) but not built yet.
+## What it is for
+
+`lintobot.yml` is where you describe what good code is for you. Its rules are **intentions**, the code you would like to see, not laws.
+
+- **Smarter than a linter, cheaper than an agent.** It can tell whether a comment matches the code under it, whether a function belongs in its file, whether a file is about one thing. It answers in a fraction of the time and cost of a subagent reading the same file.
+- **Signals, not problems.** A finding is advice to look, not a call to action. Hand findings to an agent or a reviewer, who reads the code and decides whether there is anything to fix.
+- **Not deterministic.** The answer is a probability; it can move a few points between runs. Results are not strict and should not be read as proof.
+- **Flexible.** Every rule has its own thresholds. Lower `error` on a rule you want enforced hard, raise it or switch it off on one you only want to hear about. The exit code follows what you set.
+- **Strict rules go to the real linter.** What must hold exactly and can be read from syntax ("all methods are private except perform") is better checked by RuboCop, ESLint or Biome. The `linto-lint` skill finds such rules in `lintobot.yml`, sets them up in the linter and comments them out.
+
+Start every code file with a few basic checks and add your own intentions on top:
+
+```yaml
+rules:
+  - "no duplicated code"
+  - "no magic numbers"
+  - "no comments that restate the code"
+```
+
+If the project has a `CLAUDE.md` or `AGENTS.md`, the intentions are already written down. The `lintobot` skill (`lintobot skill --install`) tells an agent to read them and turn every statement about how the code should look into a rule.
+
+It pairs well with a coding agent: run it from a hook after the agent edits a file, or on a pull request over the changed files, and give the output to the agent as things to review.
+
+```bash
+lintobot --diff                # what changed since the last commit: after an agent's edits
+lintobot --diff origin/main    # what this branch changes: on a pull request
+lintobot --staged              # what is staged: in a pre-commit hook
+```
+
+Only changed files that the config's patterns match are checked, deleted ones are left out, and no change means no file is checked. See [Changed files only](#changed-files-only).
+
+> Early version. Yes/no rules, formulas, file facts, context and large-file handling work. Composition rules, checking only the changed lines of a file, and calibration are specified in [SPEC.md](SPEC.md) but not built yet.
 
 ## Install
 
@@ -206,6 +237,8 @@ lintobot [files...]        files, folders or globs; everything in lintobot.yml w
   -o, --output <file>
   --files <path>               relative to the project; repeatable
   --rule <id or sentence>      a rule or an info item; repeatable
+  --diff [ref]                 only changed files: since the branch left <ref>, or since the last commit
+  --staged                     only files staged for the next commit
   --dry-run
   --quiet                      problems only
   --no-cache                   answers are cached in .lintobot/cache/
@@ -232,10 +265,23 @@ Naming a folder or file narrows the run to the files in it that the config's pat
 
 Exit codes: `0` clean · `1` errors · `2` bad usage or config · `3` model unreachable or checks skipped.
 
+### Changed files only
+
+```bash
+lintobot --diff                  # edited, staged and new untracked files since the last commit
+lintobot --diff origin/main      # everything since this branch left origin/main, uncommitted work included
+lintobot --staged                # what `git commit` would take
+lintobot app/jobs --diff main    # changed files inside one folder
+```
+
+The ref is a branch, tag or commit. The changed files are narrowed by the config's patterns and by any paths you name; deleted files are left out; a whole changed file is checked, not only its changed lines. When nothing changed, nothing is checked and the exit code is `0`. It works from any folder of the repository, and when the project is a subfolder of it.
+
+`--diff <ref>` needs the commit where the branch left the ref. A shallow clone does not have it: in GitHub Actions set `fetch-depth: 0` on the checkout step.
+
 ## What to expect from the model
 
 - It returns probabilities only: no explanation, no line. The area of a large file is the closest it gets.
-- Answers are stable between runs (a few points) but not calibrated: vague rules such as "no magic numbers" fire on most files until given `criteria`. Treat thresholds as something to tune on your own code.
+- Answers are not deterministic: close between runs (a few points) but not identical, and not calibrated: vague rules such as "no magic numbers" fire on most files until given `criteria`. Treat thresholds as something to tune on your own code.
 - Code is sent to the provider you chose. `--dry-run` lists exactly which files.
 
 ## Development

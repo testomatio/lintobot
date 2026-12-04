@@ -8,6 +8,7 @@ import { ConfigError, loadConfig } from './config/load.ts'
 import { Cache } from './engine/cache.ts'
 import { planFile } from './engine/plan.ts'
 import { lint } from './engine/run.ts'
+import { changedFiles, GitError, isRevision } from './files/diff.ts'
 import { DEFAULT_IGNORE, findFiles } from './files/find.ts'
 import { createClient, type DecisionClient } from './model/client.ts'
 import { parseModel } from './model/providers.ts'
@@ -21,6 +22,8 @@ interface Flags {
   output?: string
   rule: string[]
   files: string[]
+  diff?: string | boolean
+  staged?: boolean
   dryRun?: boolean
   quiet?: boolean
   cache: boolean
@@ -94,6 +97,12 @@ function projectRoot(args: string[], flags: Flags): { cwd: string } {
 }
 
 async function main(args: string[], flags: Flags): Promise<number> {
+  if (flags.diff && flags.staged) throw new UsageError('--diff and --staged do not go together')
+  // `lintobot --diff src` means the folder, not a branch called src.
+  if (typeof flags.diff === 'string' && fs.existsSync(flags.diff) && !isRevision(flags.diff)) {
+    args.unshift(flags.diff)
+    flags.diff = true
+  }
   const root = projectRoot(args, flags)
   args.push(...flags.files)
   // Variables already set win over the files; the project's .env wins over the caller's.
@@ -112,10 +121,13 @@ async function main(args: string[], flags: Flags): Promise<number> {
   for (const warning of config.warnings) process.stderr.write(`warning: ${warning}\n`)
 
   const fromConfig = config.entries.every(entry => entry.patterns)
-  if (!fromConfig && !args.length) {
+  const changed = flags.diff || flags.staged ? new Set(changedFiles({ ref: typeof flags.diff === 'string' ? flags.diff : undefined, staged: flags.staged })) : null
+  if (!fromConfig && !args.length && !changed) {
     throw new UsageError('Nothing to lint: no files were given', `Name files or folders (lintobot src/), or list patterns under files: in ${config.file}`)
   }
-  const files = findFiles(args, fromConfig ? config.entries.flatMap(entry => entry.patterns!) : null, config.ignore)
+  const found = findFiles(args, fromConfig ? config.entries.flatMap(entry => entry.patterns!) : null, config.ignore)
+  // Changed files that the patterns and the named paths also cover. No change means no file, never the whole project.
+  const files = changed ? found.filter(file => changed.has(file)) : found
 
   const chunks: string[] = []
   const write = flags.output ? (text: string) => void chunks.push(text) : (text: string) => void process.stdout.write(text)
@@ -158,6 +170,23 @@ process.stdout.on('error', (error: NodeJS.ErrnoException) => {
   if (error.code !== 'EPIPE') throw error
 })
 
+const ABOUT = `
+What to expect:
+  Rules are intentions: lintobot.yml describes what good code is for you, in plain sentences.
+  Results are signals, not problems: a finding is advice to look, not a call to action.
+    Pass findings to an agent or a reviewer to judge against the code.
+  Results are not deterministic: the model answers with a probability, which can move
+    a few points between runs.
+  Each rule is as strict as you make it: lower its \`error\` threshold to enforce it harder,
+    raise it or set it to false to keep it as a hint.
+  It checks what a linter cannot (a comment matching its code, a function belonging in its
+    file) and costs far less than a subagent. Run it from an agent hook or on a pull request:
+    lintobot --diff               what changed since the last commit
+    lintobot --diff origin/main   what this branch changes
+  Rules that must hold exactly belong in a real linter: the linto-lint skill moves them
+    (lintobot skill --install).
+`
+
 const program = new Command()
   .name('lintobot')
   .description('A code linter whose rules are plain-language sentences answered by a decision model')
@@ -167,6 +196,8 @@ const program = new Command()
   .option('-o, --output <file>', 'write the report to a file')
   .option('--files <path>', 'file, folder or glob relative to the project, i.e. to the config (repeatable)', (value, list: string[]) => [...list, value], [])
   .option('--rule <id>', 'run only this rule, by id or sentence (repeatable)', (value, list: string[]) => [...list, value], [])
+  .option('--diff [ref]', 'only files changed since the branch left <ref> (a branch, tag or commit), uncommitted and new files included; without <ref>, since the last commit')
+  .option('--staged', 'only files staged for the next commit')
   .option('--dry-run', 'show what would be sent to the model, send nothing')
   .option('--quiet', 'report problems only')
   .option('--no-cache', 'ask the model again for pieces already answered')
@@ -174,6 +205,7 @@ const program = new Command()
   .option('--concurrency <n>', 'model calls at a time')
   .option('-c, --config <path>', 'config file (default: lintobot.yml); its folder becomes the working directory')
   .option('--max-warnings <n>', 'exit with 1 when there are more warnings than this')
+  .addHelpText('after', ABOUT)
   .exitOverride()
   .action(async (args: string[], flags: Flags) => {
     process.exitCode = await main(args, flags)
@@ -221,7 +253,7 @@ try {
   await program.parseAsync()
 } catch (error) {
   if (error instanceof CommanderError) process.exitCode = error.exitCode === 0 ? EXIT.clean : EXIT.usage
-  else if (error instanceof UsageError) process.exitCode = fail(error.message, error.hint)
+  else if (error instanceof UsageError || error instanceof GitError) process.exitCode = fail(error.message, error.hint)
   else if (error instanceof ConfigError) process.exitCode = fail(error.message)
   else process.exitCode = fail((error as Error).message)
 }

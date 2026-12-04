@@ -276,3 +276,82 @@ describe('init', () => {
     fs.rmSync(project, { recursive: true, force: true })
   })
 })
+
+describe('--diff and --staged', () => {
+  let repo: string
+  const git = (...args: string[]) => {
+    const result = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo })
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString())
+  }
+  const write = (file: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true })
+    fs.writeFileSync(path.join(repo, file), text)
+  }
+  const planned = async (args: string[], cwd = repo) => {
+    const result = await lintobot([...args, '--dry-run'], { LINTOBOT_RULES: '' }, cwd)
+    return { ...result, files: result.records.filter(record => record.type === 'plan').map(record => record.file) }
+  }
+
+  beforeAll(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'lintobot-diff-'))
+    write('app/lintobot.yml', 'files:\n  - pattern: "src/**/*.js"\n    rules: ["no magic numbers"]\n')
+    for (const name of ['same', 'edited', 'removed', 'later']) write(`app/src/${name}.js`, `export const ${name} = 1\n`)
+    write('app/docs/notes.md', 'notes\n')
+    write('other/src/outside.js', 'export const outside = 1\n')
+    git('init', '-q', '-b', 'main')
+    git('add', '-A')
+    git('commit', '-qm', 'base')
+    git('checkout', '-qb', 'feature')
+    write('app/src/edited.js', 'export const edited = 2\n')
+    write('app/src/added.js', 'export const added = 1\n')
+    write('app/docs/notes.md', 'more notes\n')
+    write('other/src/outside.js', 'export const outside = 2\n')
+    git('rm', '-q', 'app/src/removed.js')
+    git('add', '-A')
+    git('commit', '-qm', 'change')
+  })
+  afterAll(() => fs.rmSync(repo, { recursive: true, force: true }))
+
+  test('a ref gives what the branch changed: no deleted file, nothing outside the patterns or the project', async () => {
+    const { code, files } = await planned(['--diff', 'main'], path.join(repo, 'app'))
+    expect(code).toBe(0)
+    expect(files).toEqual(['src/added.js', 'src/edited.js'])
+  })
+
+  test('works from the repository root and from a subfolder, and narrows to the named paths', async () => {
+    expect((await planned(['app', '--diff', 'main'])).files).toEqual(['src/added.js', 'src/edited.js'])
+    expect((await planned(['--diff', 'main'], path.join(repo, 'app/src'))).files).toEqual(['src/added.js', 'src/edited.js'])
+    expect((await planned(['src/added.js', '--diff', 'main'], path.join(repo, 'app'))).files).toEqual(['src/added.js'])
+  })
+
+  test('no change means no file, never the whole project', async () => {
+    const { code, files, records } = await planned(['--diff'], path.join(repo, 'app'))
+    expect(code).toBe(0)
+    expect(files).toEqual([])
+    expect(records.at(-1)).toMatchObject({ type: 'plan-summary', files: 0 })
+  })
+
+  test('without a ref: uncommitted and untracked files; --staged: only what is staged', async () => {
+    write('app/src/later.js', 'export const later = 2\n')
+    write('app/src/fresh.js', 'export const fresh = 1\n')
+    write('app/src/staged.js', 'export const staged = 1\n')
+    git('add', 'app/src/staged.js')
+    const app = path.join(repo, 'app')
+    expect((await planned(['--diff'], app)).files).toEqual(['src/fresh.js', 'src/later.js', 'src/staged.js'])
+    expect((await planned(['--staged'], app)).files).toEqual(['src/staged.js'])
+    expect((await planned(['--diff', 'main'], app)).files).toEqual(['src/added.js', 'src/edited.js', 'src/fresh.js', 'src/later.js', 'src/staged.js'])
+    // A folder after --diff is a folder, not a ref.
+    expect((await planned(['--diff', 'src'], app)).files).toEqual(['src/fresh.js', 'src/later.js', 'src/staged.js'])
+  })
+
+  test('2 on an unknown ref, on both flags, and outside a repository', async () => {
+    const app = path.join(repo, 'app')
+    const unknown = await planned(['--diff', 'no-such-branch'], app)
+    expect(unknown.code).toBe(2)
+    expect(unknown.stderr).toContain('git does not know \\"no-such-branch\\"')
+    expect((await planned(['--diff', '--staged'], app)).code).toBe(2)
+    const outside = await planned(['src', '--diff'], dir)
+    expect(outside.code).toBe(2)
+    expect(outside.stderr).toContain('need a git repository')
+  })
+})

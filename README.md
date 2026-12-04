@@ -1,5 +1,7 @@
 # lintobot
 
+[![npm](https://img.shields.io/npm/v/lintobot.svg)](https://www.npmjs.com/package/lintobot)
+
 A code linter whose rules are plain-language sentences answered by a **decision model** (Jev and similar). No AST rules to write: you state what must be true of a file, the model says how sure it is that it isn't.
 
 ```
@@ -249,4 +251,6 @@ bunosh probe <file>    # five questions about one file, raw probabilities
 
 ### Releasing
 
-Publish a GitHub release with a tag such as `v0.2.0`. The `Release to npm` workflow takes the version from the tag, runs the type check, the tests and the build, and publishes to npm (a pre-release goes to the `next` tag). It needs an `NPM_TOKEN` secret in the repository.
+Publish a GitHub release with a tag such as `v0.2.0`. The `Release to npm` workflow takes the version from the tag, runs the type check, the tests and the build, and publishes to npm with provenance (a pre-release goes to the `next` tag).
+
+No npm token is stored. The workflow uses npm trusted publishing: on npmjs.com the package lists this repository and the workflow file `release.yml` as its trusted publisher.

@@ -160,3 +160,47 @@ describe('composition', () => {
     expect(JSON.parse(report('jsonl', {}, [file(record)]).split('\n')[0]!)).toEqual(record)
   })
 })
+
+test('a hint is printed under a failed rule only, and is never sent to the model', async () => {
+  const { parseConfig } = await import('../src/config/load.ts')
+  const { lint } = await import('../src/engine/run.ts')
+  const { FakeClient } = await import('../src/model/fake.ts')
+  const { createReporter } = await import('../src/report/index.ts')
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const config = parseConfig(`
+files:
+  - pattern: "**/*.js"
+    rules:
+      - "no magic numbers":
+          hint: |
+            Move the number into
+            a named constant.
+      - "no secrets":
+          hint: Use the vault.
+      - "file is short":
+          warning!: file.lines > 0
+          hint: Split it.
+`)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lintobot-hint-'))
+  const file = path.join(dir, 'a.js')
+  fs.writeFileSync(file, 'x = 42\n')
+  const run = async (format: 'pretty' | 'markdown' | 'jsonl') => {
+    const out: string[] = []
+    const client = new FakeClient(key => (key === 'no_magic_numbers' ? 0.95 : 0.05))
+    await lint([file], { config, client }, createReporter(format, text => void out.push(text), {}))
+    return { text: out.join(''), client }
+  }
+  const pretty = await run('pretty')
+  expect(pretty.text).toContain('95%\n     Hint: Move the number into a named constant.\n')
+  expect(pretty.text).toContain('file is short\n     Hint: Split it.\n')
+  expect(pretty.text).not.toContain('Use the vault')
+  expect(JSON.stringify(pretty.client.calls)).not.toContain('named constant')
+  expect((await run('markdown')).text).toContain('| ❌ | **no magic numbers**<br>Hint: Move the number into a named constant. | 95% |')
+  const records = (await run('jsonl')).text.trim().split('\n').map(line => JSON.parse(line))
+  expect(records.map(record => record.hint)).toEqual(['Move the number into a named constant.', undefined, 'Split it.', undefined])
+  fs.rmSync(dir, { recursive: true, force: true })
+  expect(() => parseConfig('files:\n  - pattern: "*.js"\n    rules:\n      - "no x":\n          hint: [a]\n')).toThrow()
+  expect(() => parseConfig('files:\n  - pattern: "*.js"\n    info:\n      - "reads files":\n          hint: a\n')).toThrow('unknown key "hint"')
+})

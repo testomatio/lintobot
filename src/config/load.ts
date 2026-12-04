@@ -20,6 +20,8 @@ export interface Rule {
   info: boolean
   id?: string
   ask?: string
+  /** Printed under the rule when it fails: what to do about it, in the config author's words. Never sent to the model. */
+  hint?: string
   criteria?: { true: string; false: string }
   whole: boolean
   /** Globs of files the rule does not apply to. */
@@ -93,7 +95,7 @@ const OWN_KEYS = ['$dsl', 'model', 'defaults', 'ignore', 'files', 'parts', 'cont
 const COMPUTED = ['error', 'warning', 'error!', 'warning!', 'show', 'show!', '$if!', '$unless!']
 const MIN_PART_LINES = 20
 /** Keys of a composition that are not categories. */
-const COMPOSITION_KEYS = ['error!', 'warning!', '$if!', '$unless!', 'id', 'ask', 'context', 'except', 'max_lines']
+const COMPOSITION_KEYS = ['error!', 'warning!', '$if!', '$unless!', 'id', 'ask', 'hint', 'context', 'except', 'max_lines']
 const COMPOSITION_LINES = 15
 const MIN_COMPOSITION_LINES = 5
 const CATEGORY_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -268,7 +270,7 @@ function ruleOf(sentence: string, options: Record<string, unknown>, where: strin
     }
     if (value !== undefined && options[`${key}!`] !== undefined) throw new ConfigError(`${at}: give ${key} or ${key}!, not both`)
   }
-  for (const key of ['id', 'ask']) {
+  for (const key of info ? ['id', 'ask'] : ['id', 'ask', 'hint']) {
     if (options[key] !== undefined && typeof options[key] !== 'string') throw new ConfigError(`${at}: ${key} must be text`)
   }
   if (options.whole !== undefined && typeof options.whole !== 'boolean') throw new ConfigError(`${at}: whole must be true or false`)
@@ -281,6 +283,7 @@ function ruleOf(sentence: string, options: Record<string, unknown>, where: strin
     info,
     id: options.id as string | undefined,
     ask: options.ask as string | undefined,
+    hint: hintOf(options.hint),
     criteria: criteriaOf(options.criteria, at),
     whole: options.whole === true,
     except: strings(options.except, `${at}: except`),
@@ -291,6 +294,9 @@ function ruleOf(sentence: string, options: Record<string, unknown>, where: strin
     options: Object.fromEntries(Object.entries(options).filter(([key]) => COMPUTED.includes(key))),
   }
 }
+
+/** A hint is shown on one line, whatever way it is written in YAML. */
+const hintOf = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim().replace(/\s+/g, ' ') : undefined)
 
 /** `composition:` — a map of categories, each with an optional description, beside the few keys of COMPOSITION_KEYS. */
 function compositionOf(options: Record<string, unknown>, where: string): Rule {
@@ -307,7 +313,7 @@ function compositionOf(options: Record<string, unknown>, where: string): Rule {
     categories[name] = description ?? ''
   }
   if (!names.length) throw new ConfigError(`${at} needs at least one category`)
-  for (const key of ['id', 'ask']) {
+  for (const key of ['id', 'ask', 'hint']) {
     if (options[key] !== undefined && typeof options[key] !== 'string') throw new ConfigError(`${at}: ${key} must be text`)
   }
   const { max_lines = COMPOSITION_LINES } = options
@@ -320,6 +326,7 @@ function compositionOf(options: Record<string, unknown>, where: string): Rule {
     info: false,
     id: options.id as string | undefined,
     ask: options.ask as string | undefined,
+    hint: hintOf(options.hint),
     whole: true,
     except: strings(options.except, `${at}: except`),
     context: contextOf(options.context, at),

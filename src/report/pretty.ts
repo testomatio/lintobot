@@ -45,14 +45,17 @@ export function prettyReporter(write: (text: string) => void, options: { quiet?:
     return text ? [color.dim(text[0]!.toUpperCase() + text.slice(1))] : []
   }
 
+  /** The hint of a failed rule, on its own dim line under it. */
+  const hint = (record: CheckRecord | CompositionRecord) => (record.hint ? `\n     ${color.dim(`Hint: ${record.hint}`)}` : '')
+
   function line(record: CheckRecord): string {
     const label = record.id ? `${record.rule} (${record.id})` : record.rule
     const where = place(record)
     switch (record.severity) {
       case 'error':
-        return row('❌', label, percent(record.confidence), color.red) + where
+        return row('❌', label, percent(record.confidence), color.red) + where + hint(record)
       case 'warning':
-        return row('⚠️ ', label, percent(record.confidence), color.yellow) + where
+        return row('⚠️ ', label, percent(record.confidence), color.yellow) + where + hint(record)
       case 'skipped':
         return `${row('⏭️ ', label, '')}  ${color.dim(`skipped: ${record.reason}`)}`
       default:
@@ -82,7 +85,7 @@ export function prettyReporter(write: (text: string) => void, options: { quiet?:
       .filter(reason => reason.over && record.areas?.[reason.category]?.length)
       .map(reason => `   lines ${record.areas![reason.category]!.map(span).join(', ')}`)
     const head = record.severity === 'error' ? line('❌', color.red) : line('⚠️ ', color.yellow)
-    return `${head}  ${said}${places.length === 1 ? places[0] : ''}`
+    return `${head}  ${said}${places.length === 1 ? places[0] : ''}${hint(record)}`
   }
 
   return {

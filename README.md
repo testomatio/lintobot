@@ -125,10 +125,26 @@ A rule is a sentence that must hold. The result is the confidence, 0 to 1, that 
 | `except` | A glob or a list of globs: files the rule does not apply to |
 | `ask` | The question to send instead of the generated one |
 | `criteria` | `yes:` / `no:` descriptions of what counts |
+| `hint` | your advice, printed as `Hint: …` under the rule when it is an error or a warning; never sent to the model |
 | `whole: true` | The rule is about the file as a whole: asked once, no area reported |
 | `max_lines` | Part size for this rule alone, 20 or more: it is asked on its own cutting of the file (below). Not with `whole: true` |
 | `id` | Short name, printed and usable with `--rule` |
 | `context` | Extra material for this rule (below) |
+
+A hint tells the reader what to do about a finding. It is your own text, printed as written:
+
+```yaml
+- "no direct calls to redis or rails cache":
+    hint: Go through CacheService, it handles expiry and namespaces.
+```
+
+```
+app/models/project.rb
+  ❌ no direct calls to redis or rails cache              96%   lines 301–600
+     Hint: Go through CacheService, it handles expiry and namespaces.
+```
+
+The markdown report shows it under the check's name, and the `json` and `jsonl` records carry it as `hint`. A composition takes `hint` too.
 
 **Wording matters.** A sentence starting with `no ` is asked as "does the code contain …?"; anything else as "is it true that …?". Questions where *yes* means the thing is present work best; negations and "only" / "always" work poorly. `--dry-run` shows the question as sent.
 
@@ -165,7 +181,7 @@ files:
           show!: file.lines > 400
 ```
 
-The confidence is how sure the model is that the statement is **true**. The statement is asked as "does the code …?" (write it starting with a verb: "launches a job", "calls a service", "is project scoped"); `ask` replaces the question, and a precise one that names what to look for scores highest. A statement is shown when the model is at least 90% sure; change that for all of them with `defaults: { info: 0.8 }` or `LINTOBOT_INFO_CONFIDENCE`. `show` sets one item's own threshold or, as `show!`, a formula over `confidence` and `file`; one that reads only `file` makes no model call. Below the threshold nothing is printed. The other options are those of a rule (`ask`, `criteria`, `$if!`, `except`, `max_lines`, `context`, `whole`, `id`), except `error` and `warning`.
+The confidence is how sure the model is that the statement is **true**. The statement is asked as "does the code …?" (write it starting with a verb: "launches a job", "calls a service", "is project scoped"); `ask` replaces the question, and a precise one that names what to look for scores highest. A statement is shown when the model is at least 90% sure; change that for all of them with `defaults: { info: 0.8 }` or `LINTOBOT_INFO_CONFIDENCE`. `show` sets one item's own threshold or, as `show!`, a formula over `confidence` and `file`; one that reads only `file` makes no model call. Below the threshold nothing is printed. The other options are those of a rule (`ask`, `criteria`, `$if!`, `except`, `max_lines`, `context`, `whole`, `id`), except `error`, `warning` and `hint`.
 
 Info items are asked in the same calls as the rules. On a file sent in parts the percent is the highest among them; the areas where the statement holds are in the `json` and `jsonl` records. `--quiet` hides them; `json` and `jsonl` have a record `"type":"info"` for every item, with `"shown"` true or false, and the summary counts `notes`. An entry needs `rules` or `info`, either alone is enough.
 

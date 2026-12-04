@@ -105,8 +105,8 @@ async function lintFile(file: string, run: Run): Promise<FileResult | null> {
     applied = applied.map(item => final.get(item.rule) ?? item)
   }
   const records = applied.map(item => {
-    if (item.rule.composition) return composition(file, item, tallies.get(item.rule), shares.get(item.rule))
-    return (item.rule.info ? note : record)(file, item, tallies.get(item.rule), run.config)
+    if (item.rule.composition) return hinted(composition(file, item, tallies.get(item.rule), shares.get(item.rule)), item.rule)
+    return item.rule.info ? note(file, item, tallies.get(item.rule), run.config) : hinted(record(file, item, tallies.get(item.rule), run.config), item.rule)
   })
   return { file, lines: plan.facts.lines, parts: plan.parts, ...(plan.added !== undefined && { added: plan.added }), records }
 }
@@ -149,6 +149,12 @@ function composition(file: string, applied: Applied, tally: Tally | undefined, s
     ...(severity !== 'ok' && { formula: rule.formulas[severity] }),
     ...(tally.model && { model: tally.model }),
   }
+}
+
+/** A failed rule carries its hint: the config author's advice, not the model's. */
+function hinted<T extends CheckRecord | CompositionRecord>(result: T, rule: Rule): T {
+  const failed = result.severity === 'error' || result.severity === 'warning'
+  return failed && rule.hint ? { ...result, hint: rule.hint } : result
 }
 
 function record(file: string, applied: Applied, tally: Tally | undefined, config: Config): CheckRecord {

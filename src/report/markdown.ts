@@ -13,6 +13,7 @@ const plain = (text: string) => html(text).replace(/([\\`*_[\]#|~])/g, '\\$1').r
 const markOf = (record: ResultRecord): Mark => (record.type === 'info' ? (record.skipped ? 'skipped' : 'ok') : record.severity)
 const where = (areas?: { start: number; end: number }[]) => (areas?.length ? areas.map(span).join(', ') : '')
 const named = (text: string, id?: string) => (id ? `${plain(text)} (${plain(id)})` : plain(text))
+const hint = (record: CheckRecord | CompositionRecord) => (record.hint ? `<br>Hint: ${plain(record.hint)}` : '')
 const code = (formula?: string) => (formula ? `\`${formula.replace(/\|/g, '\\|')}\`` : '')
 
 /** One row of a file's table: the mark, the check, its confidence or the reason, and the lines. */
@@ -23,7 +24,7 @@ function check(record: CheckRecord): Row {
   if (record.severity === 'skipped') return ['⏭️', label, `skipped: ${plain(record.reason ?? '')}`, '']
   if (record.severity === 'ok') return ['✅', label, record.min === undefined ? percent(record.confidence) : range(record.min, record.max ?? record.min), '']
   // A rule settled from the file's facts has no confidence: its formula says why.
-  return [ICON[record.severity], `**${label}**`, record.confidence === undefined ? code(record.formula) : percent(record.confidence), where(record.areas)]
+  return [ICON[record.severity], `**${label}**${hint(record)}`, record.confidence === undefined ? code(record.formula) : percent(record.confidence), where(record.areas)]
 }
 
 function composition(record: CompositionRecord): Row {
@@ -40,7 +41,7 @@ function composition(record: CompositionRecord): Row {
   const why = reasons(record.formula, share)
   const said = why.length ? why.map(reason => reason.text).join(', ') : code(record.formula)
   const places = why.filter(reason => reason.over && record.areas?.[reason.category]?.length).map(reason => where(record.areas![reason.category]))
-  return [ICON[record.severity], `**${text}**`, said, places.length === 1 ? places[0]! : '']
+  return [ICON[record.severity], `**${text}**${hint(record)}`, said, places.length === 1 ? places[0]! : '']
 }
 
 /** The rows as a table; the lines column is there only when a row has lines. */

@@ -23,6 +23,8 @@ export interface CheckRecord {
   model?: string
   /** Why a skipped rule has no verdict. */
   reason?: string
+  /** The rule's `hint` from the config, on an error or a warning. */
+  hint?: string
 }
 
 /**
@@ -72,6 +74,8 @@ export interface CompositionRecord {
   formula?: string
   model?: string
   reason?: string
+  /** The composition's `hint` from the config, on an error or a warning. */
+  hint?: string
 }
 
 export type ResultRecord = CheckRecord | InfoRecord | CompositionRecord

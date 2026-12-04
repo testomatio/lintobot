@@ -38,7 +38,7 @@ $schema:
   RuleItem:
     optional: [rule:Rule, composition]
   Rule:
-    optional: [error, warning, id, ask, criteria, whole:Bool, except+, max_lines, context]
+    optional: [error, warning, id, ask, hint, criteria, whole:Bool, except+, max_lines, context]
     rules:
       - valid!: error = null or error = false or (error >= 0 and error <= 1)
         message: error must be a number from 0 to 1, or false to switch it off

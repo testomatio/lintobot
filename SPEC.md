@@ -255,6 +255,7 @@ files:
 
 - `show` is the item's own threshold or a formula; without it the global `defaults.info` applies (0.9, `LINTOBOT_INFO_CONFIDENCE`); `error` and `warning` do not exist here.
 - The confidence is P(yes) for the statement; nothing is inverted. The generated question is "does the code <statement>?" ("is …" becomes "is the code …?", "has …" becomes "does the code have …?"). On 66 Rails models, checked against a text search, the earlier wording "is it true that launches job?" put 0 of 15 files with a job at 0.9 or above; this wording 11 of 15, and an explicit `ask` naming `perform_later` 15 of 15, with no file without a job above 0.9 in any of the three.
+- `hint` (rules and compositions, not info): text printed as `Hint: …` under a failed rule and carried in its record; it is never sent to the model and does not enter the cache key.
 - Other options as on rules: `ask`, `criteria`, `$if!`, `except`, `max_lines`, `context`, `whole`, `id`.
 - All statements true of a file are printed on one dim line under its name, comma-separated, as one sentence with no mark, no indent and no confidence, first letter capitalised. Below the threshold a statement is left out. On a multi-part file the percent is the highest among the parts; the areas are in the JSON record only.
 - Info never affects the exit code; the summary counts it as notes. `--quiet` hides it.

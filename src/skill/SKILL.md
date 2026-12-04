@@ -56,6 +56,7 @@ files:
   - `error`, `warning`: confidence threshold (defaults 0.9 and 0.7), or `false` to switch the level off
   - `ask`: the question to send instead of the generated one. Under a `no …` sentence yes means broken, otherwise yes means fine
   - `criteria`: `yes:` / `no:` descriptions of what counts
+  - `hint`: the author's advice, shown as `Hint: …` under the rule when it fails; not from the model, follow it when fixing
   - `except`: globs the rule skips
   - `whole: true`: the rule is about the file as a whole
 - A key ending in `!` is a formula over `confidence` and `file` (`lines`, `complexity`, `imports`, `path`, …): `error!: confidence > 0.8 and file.lines > 300`. `$if!:` decides whether the rule applies. A formula that does not read `confidence` makes no model call.

@@ -312,7 +312,7 @@ Other variables: `LINTOBOT_ERROR`, `LINTOBOT_WARNING`, `LINTOBOT_PART_LINES`, `L
 
 ```
 lintobot [files...]        files, folders or globs; everything in lintobot.yml when omitted
-  --format pretty|json|jsonl   pretty on a terminal, jsonl when piped
+  --format pretty|json|jsonl|markdown   pretty on a terminal, jsonl when piped
   -o, --output <file>
   --files <path>               relative to the project; repeatable
   --rule <id or sentence>      a rule or an info item; repeatable
@@ -343,6 +343,35 @@ lintobot -c path/to/other-config.yml      # a config with another name
 Naming a folder or file narrows the run to the files in it that the config's patterns match.
 
 Exit codes: `0` clean · `1` errors · `2` bad usage or config · `3` model unreachable or checks skipped.
+
+### Markdown report
+
+`--format markdown` writes a report for a pull request comment or a CI job summary. Each file is one collapsed line with the mark of its worst result; opening it lists every check. Files with problems come first.
+
+```bash
+lintobot --diff origin/main --format markdown -o lintobot.md
+```
+
+```markdown
+### ❌ lintobot: 3 files · 1 error · 2 warnings
+
+<details>
+<summary>❌ <code>src/config/load.ts</code> — 1 error, 1 warning · 491 lines</summary>
+
+*Reads or writes files on disk*
+
+- ✅ no secret values exposed — 4–5%
+- ❌ **no magic numbers** — 97% · lines 1–491
+- ⚠️ **no global state polluted** — 71% · lines 295–491
+
+</details>
+
+<details>
+<summary>✅ <code>src/engine/pool.ts</code> — 7 rules</summary>
+...
+```
+
+With `--quiet`, clean files and passed checks are left out. In GitHub Actions, `lintobot --format markdown >> "$GITHUB_STEP_SUMMARY"` puts it on the run's page.
 
 ### Changed code only
 

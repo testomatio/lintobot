@@ -471,7 +471,7 @@ The confidence shown is always "how sure the rule is broken". The text after a f
 {"type":"composition","file":"app/controllers/orders_controller.rb","severity":"error","share":{"code":0.81,"sql":0.14,"template":0.05},"formula":"share.sql > 0.1","model":"jev-1.14.0"}
 ```
 
-`json` is the same records in one document; `markdown` a PR-comment table with the bars as text; `github` workflow annotations at file level.
+`json` is the same records in one document; `markdown` (built) a pull-request comment: a totals heading, then one `<details>` block per file whose summary line carries the mark of its worst result and whose body is the list of checks, files with problems first; `github` workflow annotations at file level.
 
 ### Agent friendliness
 

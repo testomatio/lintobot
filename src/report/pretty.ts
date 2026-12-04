@@ -5,10 +5,10 @@ import { OTHER, OTHER_DESCRIPTION } from '../rules/question.ts'
 /** Where the confidence ends, counted from the start of the sentence. */
 const COLUMN = 56
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-const tokens = (n: number) => (n < 1000 ? String(n) : `${Math.round(n / 1000)}k`)
-const span = (lines: { start: number; end: number }) => (lines.start === lines.end ? `${lines.start}` : `${lines.start}–${lines.end}`)
-const percent = (confidence?: number) => (confidence === undefined ? '' : `${Math.round(confidence * 100)}%`)
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+export const tokens = (n: number) => (n < 1000 ? String(n) : `${Math.round(n / 1000)}k`)
+export const span = (lines: { start: number; end: number }) => (lines.start === lines.end ? `${lines.start}` : `${lines.start}–${lines.end}`)
+export const percent = (confidence?: number) => (confidence === undefined ? '' : `${Math.round(confidence * 100)}%`)
 
 const COMPARISON = /share\.(\w+)\s*(>=|<=|>|<)\s*(\d*\.?\d+)/g
 const holds = (left: number, sign: string, right: number) => (sign === '>' ? left > right : sign === '>=' ? left >= right : sign === '<' ? left < right : left <= right)
@@ -17,7 +17,7 @@ const holds = (left: number, sign: string, right: number) => (sign === '>' ? lef
  * The comparisons of a formula that are true for these shares, as text: `sql 14% > 10%`.
  * Empty for a formula that says it another way; the formula itself is shown then.
  */
-function reasons(formula: string | undefined, share: Record<string, number>): { text: string; category: string; over: boolean }[] {
+export function reasons(formula: string | undefined, share: Record<string, number>): { text: string; category: string; over: boolean }[] {
   const found = [...(formula ?? '').matchAll(COMPARISON)].filter(([, name, sign, limit]) => name! in share && holds(share[name!]!, sign!, Number(limit)))
   return found.map(([, name, sign, limit]) => {
     // 10.4% over a limit of 10% must not read "10% > 10%".
@@ -123,7 +123,7 @@ export function prettyReporter(write: (text: string) => void, options: { quiet?:
   }
 }
 
-function range(min: number, max: number): string {
+export function range(min: number, max: number): string {
   const low = Math.round(min * 100)
   return low === Math.round(max * 100) ? `${low}%` : `${low}–${percent(max)}`
 }

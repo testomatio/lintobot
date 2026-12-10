@@ -188,7 +188,7 @@ files:
   fs.writeFileSync(file, 'x = 42\n')
   const run = async (format: 'pretty' | 'markdown' | 'jsonl') => {
     const out: string[] = []
-    const client = new FakeClient(key => (key === 'no_magic_numbers' ? 0.95 : 0.05))
+    const client = new FakeClient(key => (key === 'no_magic_numbers' ? 0.05 : 0.95))
     await lint([file], { config, client }, createReporter(format, text => void out.push(text), {}))
     return { text: out.join(''), client }
   }

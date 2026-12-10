@@ -7,8 +7,8 @@ import { parseConfig } from '../src/config/load.ts'
 const CLI = path.resolve(import.meta.dir, '../src/cli.ts')
 let dir: string
 let server: ReturnType<typeof Bun.serve>
-/** What the stand-in provider answers to every question, or the HTTP status it fails with. */
-let reply: { yes: number } | { status: number } = { yes: 0.05 }
+/** How sure the stand-in provider is that every rule is broken (and every info statement false), or the HTTP status it fails with. */
+let reply: { broken: number } | { status: number } = { broken: 0.05 }
 let requests = 0
 
 beforeAll(() => {
@@ -24,7 +24,7 @@ beforeAll(() => {
       requests++
       if ('status' in reply) return Response.json({ error: { code: 'nope', message: 'Not today' } }, { status: reply.status })
       const { questions } = (await request.json()) as { questions: Record<string, unknown> }
-      const yes = reply.yes
+      const yes = 1 - reply.broken
       const answers = Object.fromEntries(Object.keys(questions).map(key => [key, { type: 'noul', noul: yes }]))
       return Response.json({ model: 'jev-test', answers, usage: { input_tokens: 100, output_tokens: 2, cost: 0.000004 } })
     },
@@ -51,7 +51,7 @@ async function lintobot(args: string[], env: Record<string, string> = {}, cwd = 
 
 describe('exit codes', () => {
   test('0 when clean; a pipe gets jsonl', async () => {
-    reply = { yes: 0.05 }
+    reply = { broken: 0.05 }
     const { code, records } = await lintobot(['src', '--no-cache'], { LINTOBOT_RULES: 'no magic numbers' })
     expect(code).toBe(0)
     expect(records.map(record => record.type)).toEqual(['check', 'check', 'summary'])
@@ -60,14 +60,14 @@ describe('exit codes', () => {
   })
 
   test('1 on errors', async () => {
-    reply = { yes: 0.95 }
+    reply = { broken: 0.95 }
     const { code, records } = await lintobot(['src', '--no-cache'])
     expect(code).toBe(1)
-    expect(records.filter(record => record.severity === 'error').map(record => record.rule)).toEqual(['no magic numbers', 'no magic numbers'])
+    expect(records.filter(record => record.severity === 'error').map(record => record.rule)).toEqual(['no magic numbers', 'names are clear', 'no magic numbers', 'names are clear'])
   })
 
   test('warnings pass unless over --max-warnings', async () => {
-    reply = { yes: 0.75 }
+    reply = { broken: 0.75 }
     const env = { LINTOBOT_RULES: 'no magic numbers' }
     expect((await lintobot(['src', '--no-cache'], env)).code).toBe(0)
     expect((await lintobot(['src', '--no-cache', '--max-warnings', '2'], env)).code).toBe(0)
@@ -113,12 +113,12 @@ describe('running', () => {
     expect(code).toBe(0)
     expect(requests).toBe(0)
     expect(records[0]).toMatchObject({ type: 'plan', file: 'src/a.js', calls: 1 })
-    expect(records[0].rules[0]).toEqual({ rule: 'no magic numbers', question: 'In the `code` section, does the code contain magic numbers?' })
+    expect(records[0].rules[0]).toEqual({ rule: 'no magic numbers', question: 'A code rule says: "no magic numbers". Does the code in the `code` section follow this rule?' })
     expect(records.at(-1)).toMatchObject({ type: 'plan-summary', files: 2, calls: 2 })
   })
 
   test('a config file picks files by pattern; --rule, --format, -o and the cache work', async () => {
-    reply = { yes: 0.95 }
+    reply = { broken: 0.95 }
     fs.writeFileSync(
       path.join(dir, 'lintobot.yml'),
       'defaults: { error: 0.9 }\nignore: ["src/b.js"]\nfiles:\n  - pattern: "src/**"\n    rules:\n      - "no magic numbers": { id: magic }\n      - "no secrets"\n',
@@ -163,14 +163,14 @@ describe('the project', () => {
   })
 
   test('--files narrows the run to paths relative to the project', async () => {
-    reply = { yes: 0.05 }
+    reply = { broken: 0.05 }
     expect(files((await lintobot(['--no-cache'], env, project)).records)).toEqual(['app/a.js', 'app/deep/b.js'])
     expect(files((await lintobot(['--no-cache', '--files', 'app/deep'], env, project)).records)).toEqual(['app/deep/b.js'])
     expect(files((await lintobot(['--no-cache', '--files', 'app/a.js', '--files', 'other'], env, project)).records)).toEqual(['app/a.js'])
   })
 
   test('the config is found above a named path, and paths are reported from its folder', async () => {
-    reply = { yes: 0.05 }
+    reply = { broken: 0.05 }
     const { records, code } = await lintobot(['project/app/deep', '--no-cache'], env)
     expect(files(records)).toEqual(['app/deep/b.js'])
     expect(records.find(record => record.rule === 'file is short')).toMatchObject({ severity: 'error', formula: 'file.lines > 2' })
@@ -179,7 +179,7 @@ describe('the project', () => {
   })
 
   test('runs from another directory: the project folder, --files, -o and the cache', async () => {
-    reply = { yes: 0.05 }
+    reply = { broken: 0.05 }
     expect(files((await lintobot([project, '--no-cache'], env, elsewhere)).records)).toEqual(['app/a.js', 'app/deep/b.js'])
     expect(files((await lintobot([project, '--no-cache', '--files', 'app/deep'], env, elsewhere)).records)).toEqual(['app/deep/b.js'])
     expect(files((await lintobot(['-c', path.join(project, 'lintobot.yml'), '--no-cache', '--files', 'app/a.js'], env, elsewhere)).records)).toEqual(['app/a.js'])
@@ -191,7 +191,7 @@ describe('the project', () => {
   })
 
   test("the project's .env is loaded, and does not replace what is already set", async () => {
-    reply = { yes: 0.05 }
+    reply = { broken: 0.05 }
     fs.writeFileSync(path.join(project, '.env'), 'LINTOBOT_API_KEY="from-env-file"\nLINTOBOT_FORMAT=json\n')
     const fromFile = await lintobot([project, '--no-cache'], { ...env, LINTOBOT_API_KEY: '' }, elsewhere)
     expect(fromFile.code).toBe(1)
@@ -220,7 +220,7 @@ describe('the project', () => {
 
 describe('info', () => {
   test('LINTOBOT_INFO notes never change the exit code and are not warnings', async () => {
-    reply = { yes: 0.95 }
+    reply = { broken: 0.05 }
     const env = { LINTOBOT_RULES: '', LINTOBOT_INFO: 'reads files; uses the network' }
     const { code, records } = await lintobot(['src', '--no-cache', '--max-warnings', '0'], env)
     expect(code).toBe(0)
@@ -368,5 +368,18 @@ describe('--diff and --staged', () => {
     const outside = await planned(['src', '--diff'], dir)
     expect(outside.code).toBe(2)
     expect(outside.stderr).toContain('need a git repository')
+  })
+})
+
+describe('--verbose', () => {
+  test('prints each request and answer on stderr; stdout keeps the report', async () => {
+    reply = { broken: 0.25 }
+    const { code, stderr, records } = await lintobot(['src/a.js', '--no-cache', '--verbose'], { LINTOBOT_RULES: 'no magic numbers' })
+    expect(code).toBe(0)
+    expect(records.map(record => record.type)).toEqual(['check', 'summary'])
+    expect(stderr).toContain('── request src/a.js')
+    expect(stderr).toContain('   code: export const limit = 42')
+    expect(stderr).toContain('? no_magic_numbers: A code rule says: "no magic numbers". Does the code in the `code` section follow this rule?')
+    expect(stderr).toContain('   no_magic_numbers: P(yes) 0.7500')
   })
 })

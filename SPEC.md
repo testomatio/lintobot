@@ -21,7 +21,7 @@ Checked against the AI SDK, Vercel AI Gateway and AI/ML API docs on 2026-12-03:
 | Questions in one call run in parallel; ~70–500 ms per call; billed on input tokens only (~$0.04 / 1M for Jev) | Many rules per call is nearly free; cost is how much code we send |
 | Context window is 262K (32K listed on Vercel AI Gateway), but above ~32,000 bytes Jev runs a slower, less accurate long-context mode | Each call stays under 30,000 bytes; larger files are cut |
 | Extra state acts as a distractor | Context around a piece is a per-rule choice (§6.2) |
-| Positive wording beats negations | "no X" rules are asked as "contains X?" (§4.1) |
+| Rephrasing a rule breaks its grammar and its exceptions | A rule is quoted as written and asked as "does the code follow this rule?" (§4.1) |
 | Probabilities are not calibrated; thresholds should come from labelled examples | `lintobot calibrate` (§8) |
 | State is not hardened against instructions inside it | Code under review is untrusted input (§10) |
 | Models can't count or do arithmetic | Sizes, shares and conditions are computed in code, by formulas (§3) |
@@ -229,8 +229,9 @@ With neither file nor `LINTOBOT_RULES`, the built-in `lintobot/recommended` pres
 A sentence that must hold for the file. An `id` is optional and only used for `--rule`, suppression and JSON.
 
 - Any check can carry conditions: `$if!: file.code_lines > 30` to apply it at all, `error!: confidence > 0.9 and file.complexity > 10` for its severity.
-- `"comments explain intent"` is asked as is; confidence of a violation = `1 − P(yes)`.
-- A sentence starting with `no ` is asked positively — `"no magic numbers"` → "Does this code contain magic numbers?" — and confidence = `P(yes)`. `lintobot rules` shows the exact question; `ask:` overrides it.
+- The sentence is quoted, never rephrased: ``A code rule says: "no magic numbers". Does the code in the `code` section follow this rule?``. Confidence of a violation = `1 − P(yes)` for every rule.
+- `ask:` replaces the question. Its direction comes from the sentence: under `no …` yes means broken, otherwise yes means fine. `criteria` of a `no X` rule describe X, so they change places in the generated question.
+- Measured with jev-1.14 on 41 rules, each with one snippet that breaks it and one that keeps it, at 0.7: the earlier wording ("does the code contain …?" / "is it true that …?") found 39 with 2 false alarms, this one 40 with none. On 70 API controllers and "all change actions are logged via log_request", both found 18 of 18, but the earlier wording also flagged all 21 read-only controllers with nothing to log, this one 3. Confidence on clear findings can be lower: 7 of 12 class methods reached 0.9 instead of 12, all 12 passed 0.7.
 - `criteria:` (what counts as yes / no) is the main accuracy lever.
 
 For a file split into pieces (§6.1) every piece is asked and the answers are squashed into one result per check: the file's confidence is the highest among its pieces, the result keeps the lowest and highest value, and the pieces at or above the warning threshold form the failed **area** (line ranges, neighbouring pieces merged). The exception is rules marked `whole: true` ("file is focused on a single thing"), which are asked once about the whole file or its outline.
@@ -254,7 +255,7 @@ files:
 ```
 
 - `show` is the item's own threshold or a formula; without it the global `defaults.info` applies (0.9, `LINTOBOT_INFO_CONFIDENCE`); `error` and `warning` do not exist here.
-- The confidence is P(yes) for the statement; nothing is inverted. The generated question is "does the code <statement>?" ("is …" becomes "is the code …?", "has …" becomes "does the code have …?"). On 66 Rails models, checked against a text search, the earlier wording "is it true that launches job?" put 0 of 15 files with a job at 0.9 or above; this wording 11 of 15, and an explicit `ask` naming `perform_later` 15 of 15, with no file without a job above 0.9 in any of the three.
+- The confidence is P(yes) for the statement; nothing is inverted. The generated question is ``Does the code in the `code` section do or have this: "<statement>"?``. On 70 Rails models, checked against a text search, "launches job" was found in 6 of 6 files with a job at 0.9, as with the earlier "does the code <statement>?"; "is this true of the code" found 1 of 6.
 - `hint` (rules and compositions, not info): text printed as `Hint: …` under a failed rule and carried in its record; it is never sent to the model and does not enter the cache key.
 - Other options as on rules: `ask`, `criteria`, `$if!`, `except`, `max_lines`, `context`, `whole`, `id`.
 - All statements true of a file are printed on one dim line under its name, comma-separated, as one sentence with no mark, no indent and no confidence, first letter capitalised. Below the threshold a statement is left out. On a multi-part file the percent is the highest among the parts; the areas are in the JSON record only.
@@ -388,7 +389,7 @@ resolve files → facts → resolve config per file → cut into pieces → plan
   "code": "<the piece>" }
 ```
 
-`context`: `none`, `outline` (default) or `full` (whole file beside the piece, for rules whose evidence may live elsewhere; falls back to `outline` over budget). Questions are worded "In the `code` section, …".
+`context`: `none`, `outline` (default) or `full` (whole file beside the piece, for rules whose evidence may live elsewhere; falls back to `outline` over budget). Questions point at "the code in the `code` section".
 
 ### 6.3 Calls
 
@@ -546,7 +547,7 @@ Bunosh commands: `bench:clone` and `probe` exist; `bench:run [benchmark]`, `benc
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | Auto-rewrite `"no X"` into "contains X?" | Yes, visible in `lintobot rules`, `ask:` to override |
+| 1 | Auto-rewrite `"no X"` into "contains X?" | No, the sentence is quoted as written (§4.1); `ask:` to override |
 | 3 | Grammar bundle: 22 MB of WASM for all languages | Ship JS/TS, Python, Ruby, Go, PHP grammars; load others on demand |
 | 4 | Composition piece size | ~15 lines; tune in calibration |
 | 5 | Show ✅ lines by default | Yes, collapsed per clean file |

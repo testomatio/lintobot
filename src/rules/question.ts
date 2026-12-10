@@ -1,59 +1,88 @@
-export interface Asked {
-  instructions: string
-  /** True when the confidence reported is P(yes): a rule "no X" asked as "contains X?" (yes means broken), or an info statement (yes means true). */
-  detects: boolean
-}
+import type { Rule } from '../config/load.ts'
+import type { Question } from '../model/client.ts'
 
-const SCOPE = 'In the `code` section, '
-
-/**
- * A sentence starting with "no " is asked positively, as a detection. Any other sentence is asked
- * as an assertion that must hold. `ask` replaces the wording, never the direction.
- * A `statement` (an info item) is asked about the code directly: yes means it is true, and that is what is reported.
- */
-export function toQuestion(sentence: string, ask?: string, statement = false): Asked {
-  const text = sentence.trim().replace(/[.!]+$/, '')
-  if (statement) return { instructions: ask ?? aboutCode(text), detects: true }
-  const detects = /^no\s/i.test(text)
-  if (ask) return { instructions: ask, detects }
-  const instructions = detects
-    ? `${SCOPE}does the code contain ${text.replace(/^no\s+/i, '')}?`
-    : `${SCOPE}is it true that ${text}?`
-  return { instructions, detects }
-}
-
-/**
- * "launches job" → "does the code launches job?". Measured on 66 Rails models against a text search:
- * "is it true that launches job?" put no file with a job at 0.9 or above, this wording 11 of 15.
- */
-function aboutCode(statement: string): string {
-  const [, verb, rest] = /^(is|are|has|have)\s+(.*)$/i.exec(statement) ?? []
-  if (!verb) return `${SCOPE}does the code ${statement}?`
-  return /^(is|are)$/i.test(verb) ? `${SCOPE}is the code ${rest}?` : `${SCOPE}does the code have ${rest}?`
-}
+const CODE = 'the code in the `code` section'
 
 /** The category every composition has, so the model is never forced into a wrong one. */
 export const OTHER = 'other'
 /** What `other` means to the model when the config does not say. */
 export const OTHER_DESCRIPTION = 'None of the other options'
 
-/** What a composition asks about one small piece of a file. */
-export function compositionQuestion(categories: Record<string, string>, ask?: string): { instructions: string; options: Record<string, string> } {
-  return {
-    instructions: ask ?? `${SCOPE}which of these is most of the code?`,
-    options: { ...categories, ...(!(OTHER in categories) && { [OTHER]: OTHER_DESCRIPTION }) },
+/**
+ * The question the model gets about one rule, and how to read its answer.
+ *
+ * The sentence is quoted as written, never rephrased, so any sentence gives a correct question:
+ *
+ *   rule         A code rule says: "<sentence>". Does the code in the `code` section follow this rule?
+ *   info         Does the code in the `code` section do or have this: "<sentence>"?
+ *   composition  In the `code` section, which of these is most of the code?
+ *
+ * `ask` replaces the question.
+ */
+export class RuleQuestion {
+  constructor(private readonly rule: Pick<Rule, 'sentence' | 'ask' | 'info' | 'criteria' | 'composition'>) {}
+
+  get instructions(): string {
+    const { ask, info, composition } = this.rule
+    if (ask) return ask
+    if (composition) return 'In the `code` section, which of these is most of the code?'
+    if (info) return `Does ${CODE} do or have this: "${this.sentence}"?`
+    return `A code rule says: "${this.sentence}". Does ${CODE} follow this rule?`
+  }
+
+  /**
+   * `criteria` of a rule "no X" describe X: `yes` is X being there. The generated question asks whether
+   * the rule is followed, where X being there is a no, so the two change places.
+   */
+  get criteria(): Question['criteria'] {
+    const { criteria, ask, info } = this.rule
+    if (!criteria || ask || info || !this.forbids) return criteria
+    return { true: criteria.false, false: criteria.true }
+  }
+
+  /** What is sent to the model. */
+  toModel(): Question {
+    const { instructions, criteria } = this
+    const options = this.rule.composition?.categories
+    return { instructions, ...(criteria && { criteria }), ...(options && { options }) }
+  }
+
+  /** The confidence to report, from P(yes): that a rule is broken, or that an info statement is true. */
+  confidence(yes: number): number {
+    return this.yesIsReported ? yes : 1 - yes
+  }
+
+  /** Yes to a generated rule question means the rule is followed. Yes to the `ask` of a rule "no X" means X was found. */
+  private get yesIsReported(): boolean {
+    return this.rule.info || (this.rule.ask !== undefined && this.forbids)
+  }
+
+  /** The rule is written as "no X". */
+  private get forbids(): boolean {
+    return /^no\s/i.test(this.sentence)
+  }
+
+  private get sentence(): string {
+    return this.rule.sentence.trim().replace(/\s+/g, ' ').replace(/[.!]+$/, '')
   }
 }
 
-/** The confidence to report, from P(yes): that a rule is broken, or that an info statement is true. */
-export const violation = (asked: Asked, yes: number) => (asked.detects ? yes : 1 - yes)
+/** The categories of a composition with `other` among them. */
+export const withOther = (categories: Record<string, string>): Record<string, string> => ({
+  ...categories,
+  ...(!(OTHER in categories) && { [OTHER]: OTHER_DESCRIPTION }),
+})
 
-/** Question keys must be identifiers: the id or the sentence with underscores, made unique in `taken`. */
-export function questionKey(name: string, taken: Set<string>): string {
-  let base = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'rule'
-  if (/^\d/.test(base)) base = `r_${base}`
-  let key = base
-  for (let n = 2; taken.has(key); n++) key = `${base}_${n}`
-  taken.add(key)
-  return key
+/** Names the questions of one file: an identifier made of the rule's id or sentence, never given twice. */
+export class QuestionKeys {
+  private readonly taken = new Set<string>()
+
+  next(name: string): string {
+    const words = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'rule'
+    const base = /^\d/.test(words) ? `r_${words}` : words
+    let key = base
+    for (let n = 2; this.taken.has(key); n++) key = `${base}_${n}`
+    this.taken.add(key)
+    return key
+  }
 }

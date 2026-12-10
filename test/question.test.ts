@@ -1,41 +1,74 @@
-import { expect, test } from 'bun:test'
-import { questionKey, toQuestion, violation } from '../src/rules/question.ts'
+import { describe, expect, test } from 'bun:test'
+import { parseConfig, type Rule } from '../src/config/load.ts'
+import { QuestionKeys, RuleQuestion, withOther } from '../src/rules/question.ts'
 
-test('"no X" is asked as a detection: yes means broken', () => {
-  const asked = toQuestion('no magic numbers')
-  expect(asked).toEqual({ instructions: 'In the `code` section, does the code contain magic numbers?', detects: true })
-  expect(violation(asked, 0.94)).toBe(0.94)
-  expect(toQuestion('No secret values exposed.').instructions).toBe('In the `code` section, does the code contain secret values exposed?')
-})
+const question = (sentence: string, more: Partial<Rule> = {}) => new RuleQuestion({ sentence, info: false, ...more })
+const follows = (sentence: string) => `A code rule says: "${sentence}". Does the code in the \`code\` section follow this rule?`
 
-test('any other sentence is asserted: yes means it holds', () => {
-  const asked = toQuestion('comments explain intent')
-  expect(asked).toEqual({ instructions: 'In the `code` section, is it true that comments explain intent?', detects: false })
-  expect(violation(asked, 0.75)).toBe(0.25)
-  expect(toQuestion('nothing is global').detects).toBe(false)
-})
-
-test('ask replaces the wording, not the direction', () => {
-  expect(toQuestion('no global state polluted', 'Does the code modify global state?')).toEqual({
-    instructions: 'Does the code modify global state?',
-    detects: true,
+describe('a rule', () => {
+  test('is quoted as written, whatever its grammar, and yes always means it is followed', () => {
+    const sentences = [
+      'no magic numbers',
+      'no request processing is happening here',
+      'there are no magic numbers except in enums and in SQL',
+      'has proper not found handling',
+      'does not call Job classes',
+      'index/show/create/update return json serialized data',
+    ]
+    for (const sentence of sentences) {
+      expect(question(sentence).instructions).toBe(follows(sentence))
+      expect(question(sentence).confidence(0.75)).toBe(0.25)
+    }
   })
-  expect(toQuestion('one export per file', 'Does the file export one thing?').detects).toBe(false)
+
+  test('loses its last full stop and its line breaks', () => {
+    expect(question(' No secret values\n  exposed. ').instructions).toBe(follows('No secret values exposed'))
+  })
+
+  test('ask is sent as it is; yes means broken under "no …" and fine under any other sentence', () => {
+    const forbids = question('no global state polluted', { ask: 'Does the code modify global state?' })
+    expect(forbids.instructions).toBe('Does the code modify global state?')
+    expect(forbids.confidence(0.75)).toBe(0.75)
+    expect(question('one export per file', { ask: 'Does the file export one thing?' }).confidence(0.75)).toBe(0.25)
+    expect(question('nothing is global', { ask: 'Is all state local?' }).confidence(0.75)).toBe(0.25)
+  })
+})
+
+describe('criteria', () => {
+  const criteria = { true: 'a literal key', false: 'only names' }
+
+  test('of a rule "no X" describe X, so they change places when the question is whether the rule is followed', () => {
+    expect(question('no secrets', { criteria }).toModel()).toEqual({ instructions: follows('no secrets'), criteria: { true: 'only names', false: 'a literal key' } })
+  })
+
+  test('stay as written for any other sentence, under ask and for info', () => {
+    expect(question('keys come from the environment', { criteria }).criteria).toEqual(criteria)
+    expect(question('no secrets', { criteria, ask: 'Is a key hardcoded?' }).criteria).toEqual(criteria)
+    expect(question('no secrets', { criteria, info: true }).criteria).toEqual(criteria)
+  })
+})
+
+test('an info statement is quoted too, and yes means it is true', () => {
+  for (const sentence of ['launches job', 'is a @project scoped', 'does not call services', 'no tests exist for it']) {
+    expect(question(sentence, { info: true }).instructions).toBe(`Does the code in the \`code\` section do or have this: "${sentence}"?`)
+    expect(question(sentence, { info: true }).confidence(0.75)).toBe(0.75)
+  }
+  const asked = question('no jobs', { info: true, ask: 'Is it free of jobs?' })
+  expect(asked.instructions).toBe('Is it free of jobs?')
+  expect(asked.confidence(0.75)).toBe(0.75)
+})
+
+test('a composition offers its categories, with other last unless the config has its own', () => {
+  const config = parseConfig('files:\n  - pattern: "*.rb"\n    rules:\n      - composition:\n          code:\n          sql: Raw SQL\n')
+  expect(new RuleQuestion(config.entries[0]!.rules[0]!).toModel()).toEqual({
+    instructions: 'In the `code` section, which of these is most of the code?',
+    options: { code: '', sql: 'Raw SQL', other: 'None of the other options' },
+  })
+  expect(withOther({ other: 'Unknown', code: '' })).toEqual({ other: 'Unknown', code: '' })
 })
 
 test('question keys are unique identifiers', () => {
-  const taken = new Set<string>()
-  expect(questionKey('no magic numbers', taken)).toBe('no_magic_numbers')
-  expect(questionKey('No magic-numbers!', taken)).toBe('no_magic_numbers_2')
-  expect(questionKey('3 exports at most', taken)).toBe('r_3_exports_at_most')
-  expect(questionKey('…', taken)).toBe('rule')
-  for (const key of taken) expect(key).toMatch(/^[a-z_][a-z0-9_]*$/)
-})
-
-test('an info statement is asked about the code, with is and has turned into a question', () => {
-  const ask = (statement: string) => toQuestion(statement, undefined, true).instructions
-  expect(ask('launches job')).toBe('In the `code` section, does the code launches job?')
-  expect(ask('is a @project scoped')).toBe('In the `code` section, is the code a @project scoped?')
-  expect(ask('has I/O interactions')).toBe('In the `code` section, does the code have I/O interactions?')
-  expect(toQuestion('launches job', 'Does it enqueue a job?', true)).toEqual({ instructions: 'Does it enqueue a job?', detects: true })
+  const keys = new QuestionKeys()
+  const given = ['no magic numbers', 'No magic-numbers!', '3 exports at most', '…'].map(name => keys.next(name))
+  expect(given).toEqual(['no_magic_numbers', 'no_magic_numbers_2', 'r_3_exports_at_most', 'rule'])
 })

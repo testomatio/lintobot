@@ -11,6 +11,7 @@ import { lint } from './engine/run.ts'
 import { changes, GitError, isRevision } from './files/diff.ts'
 import { DEFAULT_IGNORE, findFiles } from './files/find.ts'
 import { createClient, type DecisionClient } from './model/client.ts'
+import { debugClient } from './model/debug.ts'
 import { parseModel } from './model/providers.ts'
 import { createReporter, type Format, FORMATS } from './report/index.ts'
 import { reportPlan } from './report/plan.ts'
@@ -26,6 +27,8 @@ interface Flags {
   staged?: boolean
   dryRun?: boolean
   quiet?: boolean
+  verbose?: boolean
+  debug?: boolean
   cache: boolean
   shell: boolean
   concurrency?: string
@@ -144,12 +147,14 @@ async function main(args: string[], flags: Flags): Promise<number> {
   // The model and its key are needed only once a question is really asked: a config of facts rules runs without them.
   let connected: DecisionClient | undefined
   const connect = () => (connected ??= createClient(parseModel(config.model)))
-  const client: DecisionClient = {
+  const lazy: DecisionClient = {
     get model() {
       return connect().model
     },
     decide: (state, questions) => connect().decide(state, questions),
   }
+  // On stderr, so the report on stdout stays readable by a program.
+  const client = flags.verbose || flags.debug ? debugClient(lazy, text => void process.stderr.write(text)) : lazy
   const cache = flags.cache ? new Cache(env.LINTOBOT_CACHE_DIR || '.lintobot/cache') : undefined
   const reporter = createReporter(format, write, { quiet: flags.quiet, color: !flags.output && process.stdout.isTTY })
   const summary = await lint(files, { config, client, cache, only: flags.rule, added: change?.added }, reporter)
@@ -201,6 +206,8 @@ const program = new Command()
   .option('--staged', 'only lines staged for the next commit')
   .option('--dry-run', 'show what would be sent to the model, send nothing')
   .option('--quiet', 'report problems only')
+  .option('--verbose', 'print every request to the model and its answer on stderr (answers from the cache are not asked: add --no-cache)')
+  .option('--debug', 'same as --verbose')
   .option('--no-cache', 'ask the model again for pieces already answered')
   .option('--no-shell', 'do not run the !sh commands of the config')
   .option('--concurrency <n>', 'model calls at a time')

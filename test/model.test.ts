@@ -1,3 +1,4 @@
+import { preview } from '../src/model/debug.ts'
 import { describe, expect, test } from 'bun:test'
 import { createClient, ModelError, parseResponse, requestBody } from '../src/model/client.ts'
 import { FakeClient, fakeProbability } from '../src/model/fake.ts'
@@ -163,5 +164,13 @@ describe('choice questions', () => {
 
   test('the gateway wire does not carry them yet, and says so', () => {
     expect(() => requestBody(gateway, { code: 'x' }, mix)).toThrow(/composition rules are not supported through the gateway provider yet/)
+  })
+})
+
+describe('preview', () => {
+  test('a short line whole, a long text cut with the lines left', () => {
+    expect(preview('one line\n')).toBe('one line')
+    expect(preview('starting line\nsecond\nthird')).toBe('starting line... +2 lines')
+    expect(preview(`${'x'.repeat(80)}\nmore`)).toBe(`${'x'.repeat(60)}... +1 line`)
   })
 })

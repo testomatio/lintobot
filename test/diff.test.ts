@@ -101,7 +101,7 @@ files:
     const results: FileResult[] = []
     const lines: string[] = []
     const pretty = createReporter('pretty', text => void lines.push(text), {})
-    const client = new FakeClient(() => 0.95)
+    const client = new FakeClient(key => (key === 'reads_files' ? 0.95 : 0.05))
     await lint([file], { config: parseConfig(CONFIG), client, added: () => hunks }, { file: result => (results.push(result), pretty.file(result)), end: () => {} })
     fs.rmSync(dir, { recursive: true, force: true })
 

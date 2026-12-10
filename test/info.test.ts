@@ -9,7 +9,6 @@ import type { CheckRecord, FileResult, InfoRecord, Summary } from '../src/engine
 import { type FakeAnswer, FakeClient } from '../src/model/fake.ts'
 import { createReporter, type Format } from '../src/report/index.ts'
 import { reportPlan } from '../src/report/plan.ts'
-import { toQuestion, violation } from '../src/rules/question.ts'
 
 const home = process.cwd()
 let dir: string
@@ -95,32 +94,14 @@ describe('info config', () => {
 })
 
 describe('info questions', () => {
-  test('a statement is asked as it reads and confidence is P(yes), never inverted', () => {
-    const asked = toQuestion('has I/O interactions', undefined, true)
-    expect(asked.instructions).toBe('In the `code` section, does the code have I/O interactions?')
-    expect(violation(asked, 0.9)).toBe(0.9)
-  })
-
-  test('a "no …" statement is not rewritten', () => {
-    const asked = toQuestion('no tests exist for it', undefined, true)
-    expect(asked.instructions).toBe('In the `code` section, does the code no tests exist for it?')
-    expect(violation(asked, 0.8)).toBe(0.8)
-    expect(toQuestion('no tests exist for it').instructions).toBe('In the `code` section, does the code contain tests exist for it?')
-  })
-
-  test('ask replaces the question, not the direction', () => {
-    const asked = toQuestion('talks to the database', 'Does the code run a query?', true)
-    expect(asked).toEqual({ instructions: 'Does the code run a query?', detects: true })
-  })
-
   test('info items share the call of the rules with the same context and cutting', () => {
     const plan = planFile('a.ts', 'a()\n', parseConfig(CONFIG))!
     expect(plan.calls).toHaveLength(1)
     expect(Object.fromEntries(plan.calls[0].planned.map(item => [item.key, item.question.instructions]))).toEqual({
-      no_magic_numbers: 'In the `code` section, does the code contain magic numbers?',
-      has_i_o_interactions: 'In the `code` section, does the code have I/O interactions?',
+      no_magic_numbers: 'A code rule says: "no magic numbers". Does the code in the `code` section follow this rule?',
+      has_i_o_interactions: 'Does the code in the `code` section do or have this: "has I/O interactions"?',
       db: 'Does the code run a database query or open a connection?',
-      no_tests_exist_for_it: 'In the `code` section, does the code no tests exist for it?',
+      no_tests_exist_for_it: 'Does the code in the `code` section do or have this: "no tests exist for it"?',
     })
     const apart = planFile('a.ts', 'a()\n', parseConfig(entry('    rules: ["no magic numbers"]\n    info:\n      - "has I/O": { context: { note: Text } }\n')))!
     expect(apart.calls).toHaveLength(2)
@@ -134,13 +115,13 @@ describe('info questions', () => {
 })
 
 describe('info results', () => {
-  const yes = (values: Record<string, number>): FakeAnswer => key => values[key] ?? 0.1
+  const yes = (values: Record<string, number>): FakeAnswer => key => values[key] ?? (key === 'no_magic_numbers' ? 0.9 : 0.1)
 
   test('shown at or above the threshold: defaults.info (0.9), or its own show', async () => {
     const { info, records, summary } = await run(CONFIG, 'a()\n', yes({ has_i_o_interactions: 0.9, db: 0.79 }))
     expect(info('has I/O interactions')).toEqual({
       type: 'info', file: 'a.ts', statement: 'has I/O interactions', confidence: 0.9, shown: true,
-      question: 'In the `code` section, does the code have I/O interactions?', model: 'fake-1',
+      question: 'Does the code in the `code` section do or have this: "has I/O interactions"?', model: 'fake-1',
     })
     expect(info('talks to the database')).toMatchObject({ id: 'db', confidence: 0.79, shown: false })
     expect(records.map(record => record.type)).toEqual(['check', 'info', 'info', 'info', 'info'])
@@ -177,7 +158,7 @@ describe('info results', () => {
   test('on a file in parts: the highest confidence and the areas at or above the threshold', async () => {
     const block = (n: number) => `function f${n}() {\n${'  work()\n'.repeat(97)}}\n\n`
     const text = Array.from({ length: 6 }, (_, n) => block(n)).join('')
-    const answer: FakeAnswer = (key, _question, state) => (key === 'reads_files' && /f[13]\(\)|f4\(\)/.test(state.code) ? 0.95 : 0.2)
+    const answer: FakeAnswer = (key, _question, state) => (key === 'reads_files' && /f[13]\(\)|f4\(\)/.test(state.code) ? 0.95 : key === 'no_magic_numbers' ? 0.8 : 0.2)
     const config = entry('    max_lines: 100\n    rules: ["no magic numbers"]\n    info:\n      - "reads files"\n      - "uses the network"\n')
     const { info, results, summary } = await run(config, text, answer)
     expect(info('reads files')).toMatchObject({
@@ -200,7 +181,7 @@ Reads files
     const { info, summary, results } = await run(entry('    info: ["reads files"]\n'), 'a()\n', failing)
     expect(info('reads files')).toEqual({
       type: 'info', file: 'a.ts', statement: 'reads files', shown: false,
-      question: 'In the `code` section, does the code reads files?', skipped: true, reason: 'down',
+      question: 'Does the code in the `code` section do or have this: "reads files"?', skipped: true, reason: 'down',
     })
     expect(summary).toMatchObject({ skipped: 1, notes: 0 })
     expect(report('pretty', results, undefined, { quiet: true })).toBe('a.ts\n  ⏭️  reads files  skipped: down\n\n')
@@ -281,15 +262,15 @@ describe('info in reports', () => {
     let out = ''
     reportPlan([plan], 'jsonl', text => void (out += text))
     expect(JSON.parse(out.split('\n')[0]!).rules).toEqual([
-      { rule: 'no magic numbers', question: 'In the `code` section, does the code contain magic numbers?' },
-      { info: 'has I/O interactions', question: 'In the `code` section, does the code have I/O interactions?' },
+      { rule: 'no magic numbers', question: 'A code rule says: "no magic numbers". Does the code in the `code` section follow this rule?' },
+      { info: 'has I/O interactions', question: 'Does the code in the `code` section do or have this: "has I/O interactions"?' },
       { info: 'talks to the database', question: 'Does the code run a database query or open a connection?' },
       { info: 'is a large module', formula: 'file.lines > 400' },
-      { info: 'no tests exist for it', question: 'In the `code` section, does the code no tests exist for it?' },
+      { info: 'no tests exist for it', question: 'Does the code in the `code` section do or have this: "no tests exist for it"?' },
     ])
     out = ''
     reportPlan([plan], 'pretty', text => void (out += text))
-    expect(out).toContain('  info: has I/O interactions\n    In the `code` section, does the code have I/O interactions?\n')
+    expect(out).toContain('  info: has I/O interactions\n    Does the code in the `code` section do or have this: "has I/O interactions"?\n')
     expect(out).toContain('  no magic numbers\n')
   })
 })

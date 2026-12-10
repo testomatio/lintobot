@@ -142,7 +142,7 @@ files:
       const config = (fine: string) => parseConfig(`files:\n  - pattern: "*.js"\n    rules:\n      - "no magic numbers"\n      - "no direct SQL":${fine}\n          error: 0.9\n`)
       const run = async (fine: string) => {
         const results: FileResult[] = []
-        const client = new FakeClient((_key, _question, state) => (state.code.includes('f3()') ? 0.95 : 0.1))
+        const client = new FakeClient((_key, _question, state) => (state.code.includes('f3()') ? 0.05 : 0.9))
         await lint(['a.js'], { config: config(fine), client }, { file: result => void results.push(result), end() {} })
         let out = ''
         createReporter('pretty', text => void (out += text), {}).file(results[0])

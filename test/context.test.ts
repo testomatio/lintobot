@@ -37,7 +37,7 @@ const states = (config: string, file = 'lib/helper/Files.js', shell = true) => {
 }
 
 async function run(config: string, options: { cache?: Cache } = {}) {
-  const client = new FakeClient(() => 0.1)
+  const client = new FakeClient(() => 0.9)
   const records: CheckRecord[] = []
   let summary!: Summary
   await lint(['lib/helper/Files.js'], { config: parseConfig(config), client, ...options }, { file: result => void records.push(...(result.records as CheckRecord[])), end: s => void (summary = s) })

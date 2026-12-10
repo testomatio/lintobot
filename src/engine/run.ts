@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { type Applied, type Config, resolveRules, type Rule } from '../config/load.ts'
 import { type Answer, type DecisionClient, ModelError } from '../model/client.ts'
-import { compositionQuestion, toQuestion, violation } from '../rules/question.ts'
+import { RuleQuestion } from '../rules/question.ts'
 import type { Lines } from '../files/pieces.ts'
 import { areas, type Part } from './areas.ts'
 import { Cache } from './cache.ts'
@@ -128,7 +128,7 @@ const topPick = (piece: Piece) => Object.entries(piece.probabilities).reduce((be
 function composition(file: string, applied: Applied, tally: Tally | undefined, share: Record<string, number> | undefined): CompositionRecord {
   const { rule } = applied
   const base = { type: 'composition' as const, file, rule: rule.sentence, ...(rule.id && { id: rule.id }) }
-  const question = compositionQuestion(rule.composition!.categories, rule.ask).instructions
+  const question = new RuleQuestion(rule).instructions
   if (!share || !tally?.mix) {
     return { ...base, severity: 'skipped', question, ...(tally?.model && { model: tally.model }), reason: tally?.missing ?? 'the file has no code to ask about' }
   }
@@ -173,7 +173,7 @@ function record(file: string, applied: Applied, tally: Tally | undefined, config
     severity: skipped ? 'skipped' : result.severity,
     ...(!skipped && { confidence: round(tally!.confidence!) }),
     ...(!skipped && tally!.parts.length > 0 && squashed(tally!.parts, result.severity === 'ok' ? [] : areas(tally!.parts, areaThreshold(applied, config.defaults)))),
-    question: toQuestion(rule.sentence, rule.ask).instructions,
+    question: new RuleQuestion(rule).instructions,
     ...(!skipped && result.formula && { formula: result.formula }),
     ...(tally?.model && { model: tally.model }),
     ...(skipped && { reason: tally?.missing ?? 'not asked' }),
@@ -196,7 +196,7 @@ function note(file: string, applied: Applied, tally: Tally | undefined, config: 
     ...(!skipped && { confidence: round(confidence) }),
     shown,
     ...(!skipped && tally!.parts.length > 0 && squashed(tally!.parts, shown ? areas(tally!.parts, threshold) : [])),
-    question: toQuestion(rule.sentence, rule.ask, true).instructions,
+    question: new RuleQuestion(rule).instructions,
     ...(shown && rule.formulas.show && { formula: rule.formulas.show }),
     ...(tally?.model && { model: tally.model }),
     ...(skipped && { skipped: true as const, reason: tally?.missing ?? 'not asked' }),
@@ -214,7 +214,7 @@ async function ask(call: Call, run: Run, tallies: Map<Rule, Tally>) {
   const pending: { planned: Planned; key: string }[] = []
   const count = (planned: Planned, answer: Answer, model: string) => {
     const into = tally(planned.applied.rule)
-    if (typeof answer === 'number') return tallyUp(into, violation(planned.asked, answer), model, call)
+    if (typeof answer === 'number') return tallyUp(into, planned.asked.confidence(answer), model, call)
     into.model = model
     ;(into.mix ??= []).push({ ...call.lines!, weight: call.weight ?? 1, probabilities: answer })
   }

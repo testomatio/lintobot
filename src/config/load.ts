@@ -8,7 +8,7 @@ import { CONTEXT_MARKERS, type ContextMap, contextOf } from './context.ts'
 import { RULE_KEY, withSchema } from './schema.ts'
 import { ConfigError } from './error.ts'
 import { RECOMMENDED } from './preset.ts'
-import { compositionQuestion } from '../rules/question.ts'
+import { withOther } from '../rules/question.ts'
 
 export { ConfigError }
 
@@ -320,7 +320,6 @@ function compositionOf(options: Record<string, unknown>, where: string): Rule {
   if (!Number.isInteger(max_lines) || (max_lines as number) < MIN_COMPOSITION_LINES) {
     throw new ConfigError(`${at}: max_lines must be a whole number, ${MIN_COMPOSITION_LINES} or more`)
   }
-  const question = compositionQuestion(categories, options.ask as string | undefined)
   return {
     sentence: names.join('|'),
     info: false,
@@ -333,7 +332,7 @@ function compositionOf(options: Record<string, unknown>, where: string): Rule {
     asksModel: true,
     formulas: {},
     options: Object.fromEntries(Object.entries(options).filter(([key]) => COMPUTED.includes(key))),
-    composition: { categories: question.options, maxLines: max_lines as number },
+    composition: { categories: withOther(categories), maxLines: max_lines as number },
   }
 }
 

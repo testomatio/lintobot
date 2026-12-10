@@ -5,12 +5,13 @@ import { languageOf } from '../facts/language.ts'
 import { cutPieces, head, type Lines, lineRanges, outline, packAdded } from '../files/pieces.ts'
 import { contextFor } from './context.ts'
 import type { Question } from '../model/client.ts'
-import { type Asked, compositionQuestion, questionKey, toQuestion } from '../rules/question.ts'
+import { QuestionKeys, RuleQuestion } from '../rules/question.ts'
 
 export interface Planned {
   applied: Applied
   key: string
-  asked: Asked
+  asked: RuleQuestion
+  /** `asked` as it is sent. */
   question: Question
 }
 
@@ -53,7 +54,7 @@ export function planFile(file: string, text: string, config: Config, only: strin
 
   // Rules with the same context and part size share calls; a rule whose own context cannot be read is not asked.
   const contextOf = contextFor(file, config)
-  const taken = new Set<string>()
+  const keys = new QuestionKeys()
   const unasked: FilePlan['unasked'] = []
   type Group = { sections: Record<string, string>; maxLines: number; planned: Planned[] }
   const groups = new Map<string, Group>()
@@ -65,21 +66,19 @@ export function planFile(file: string, text: string, config: Config, only: strin
       unasked.push({ applied: item, reason: missing })
       continue
     }
+    const asked = new RuleQuestion(item.rule)
+    const planned: Planned = { applied: item, key: keys.next(item.rule.id ?? item.rule.sentence), asked, question: asked.toModel() }
     const { composition } = item.rule
     if (composition) {
-      const question = compositionQuestion(composition.categories, item.rule.ask)
       const group = JSON.stringify([sections, composition.maxLines])
       if (!mixes.has(group)) mixes.set(group, { sections, maxLines: composition.maxLines, planned: [] })
-      const key = questionKey(item.rule.id ?? item.rule.sentence, taken)
-      mixes.get(group)!.planned.push({ applied: item, key, asked: { instructions: question.instructions, detects: true }, question })
+      mixes.get(group)!.planned.push(planned)
       continue
     }
-    const asked = toQuestion(item.rule.sentence, item.rule.ask, item.rule.info)
-    const question = { instructions: asked.instructions, ...(item.rule.criteria && { criteria: item.rule.criteria }) }
     const maxLines = item.rule.maxLines ?? item.entry.maxLines ?? config.parts.maxLines
     const group = JSON.stringify([sections, maxLines])
     if (!groups.has(group)) groups.set(group, { sections, maxLines, planned: [] })
-    groups.get(group)!.planned.push({ applied: item, key: questionKey(item.rule.id ?? item.rule.sentence, taken), asked, question })
+    groups.get(group)!.planned.push(planned)
   }
 
   const language = languageOf(path.extname(file).slice(1).toLowerCase())

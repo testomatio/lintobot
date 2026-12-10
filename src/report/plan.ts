@@ -1,5 +1,5 @@
 import { callBytes, type FilePlan } from '../engine/plan.ts'
-import { compositionQuestion, toQuestion } from '../rules/question.ts'
+import { RuleQuestion } from '../rules/question.ts'
 import type { Format } from './index.ts'
 
 const BYTES_PER_TOKEN = 4
@@ -19,11 +19,10 @@ export function reportPlan(plans: FilePlan[], format: Format, write: (text: stri
       const name = rule.info ? { info: rule.sentence } : { rule: rule.sentence }
       if (unasked) return { ...name, skipped: unasked.reason }
       if (rule.composition) {
-        const { instructions, options } = compositionQuestion(rule.composition.categories, rule.ask)
-        return { composition: rule.sentence, question: instructions, options: Object.keys(options) }
+        return { composition: rule.sentence, question: new RuleQuestion(rule).instructions, options: Object.keys(rule.composition.categories) }
       }
       return rule.asksModel
-        ? { ...name, question: toQuestion(rule.sentence, rule.ask, rule.info).instructions }
+        ? { ...name, question: new RuleQuestion(rule).instructions }
         : { ...name, formula: rule.formulas.error ?? rule.formulas.warning ?? rule.formulas.show }
     }),
     sent: plan.calls.map(call => ({

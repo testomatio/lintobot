@@ -50,12 +50,12 @@ files:
       - "sends email"
 ```
 
-- A rule is a sentence that must hold for the file. One starting with `no ` is asked as "does the code contain …?", any other as "is it true that …?". State what is present; avoid negations, "only" and "always".
+- A rule is a sentence that must hold for the file. It is quoted as written: `A code rule says: "<sentence>". Does the code … follow this rule?`. Any grammar works (`no …`, `all …`, `does not …`, `… except in styles`); say one thing per rule and name what to look for.
 - `info:` items are observations, not rules: start them with a verb. The true ones are printed under the file name and never fail the run.
 - Options, all optional:
   - `error`, `warning`: confidence threshold (defaults 0.9 and 0.7), or `false` to switch the level off
   - `ask`: the question to send instead of the generated one. Under a `no …` sentence yes means broken, otherwise yes means fine
-  - `criteria`: `yes:` / `no:` descriptions of what counts
+  - `criteria`: `yes:` / `no:` descriptions of what counts; under a `no X` sentence `yes` describes X being there
   - `hint`: the author's advice, shown as `Hint: …` under the rule when it fails; not from the model, follow it when fixing
   - `except`: globs the rule skips
   - `whole: true`: the rule is about the file as a whole

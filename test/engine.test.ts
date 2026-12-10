@@ -134,10 +134,10 @@ describe('plan', () => {
 })
 
 describe('run', () => {
-  test('confidence is P(yes) for "no X" and 1 − P(yes) for an assertion', async () => {
+  test('confidence is 1 − P(yes): how sure the model is that the rule is not followed', async () => {
     const file = write('a.js', 'const a = 1\n')
-    const { rule, summary } = await run([file], { LINTOBOT_RULES: 'no magic numbers;names are clear;no secrets' }, key => (key === 'no_secrets' ? 0.8 : 0.95))
-    expect(rule('no magic numbers')).toMatchObject({ severity: 'error', confidence: 0.95, question: 'In the `code` section, does the code contain magic numbers?', model: 'fake-1' })
+    const { rule, summary } = await run([file], { LINTOBOT_RULES: 'no magic numbers;names are clear;no secrets' }, key => ({ no_magic_numbers: 0.05, no_secrets: 0.2 })[key] ?? 0.95)
+    expect(rule('no magic numbers')).toMatchObject({ severity: 'error', confidence: 0.95, question: 'A code rule says: "no magic numbers". Does the code in the `code` section follow this rule?', model: 'fake-1' })
     expect(rule('names are clear')).toMatchObject({ severity: 'ok', confidence: 0.05 })
     expect(rule('no secrets')).toMatchObject({ severity: 'warning', confidence: 0.8 })
     expect(rule('no magic numbers').areas).toBeUndefined()
@@ -147,7 +147,7 @@ describe('run', () => {
 
   test('pieces are squashed into one record: highest confidence, lowest and highest, failed area', async () => {
     const file = write('big.js', BIG)
-    const answer: FakeAnswer = (_key, _q, state) => (state.code.includes('retry(3)') ? 0.93 : 0.1)
+    const answer: FakeAnswer = (_key, _q, state) => (state.code.includes('retry(3)') ? 0.07 : 0.9)
     const { results, records, rule, client } = await run([file], { LINTOBOT_RULES: 'no magic numbers' }, answer, { config: SMALL_BUDGET })
     const [result] = results
     expect(result.parts).toBe(6)
@@ -162,7 +162,7 @@ describe('run', () => {
 
   test('a passed check on a file in parts keeps its lowest and highest and has no area', async () => {
     const file = write('big.js', BIG)
-    const answer: FakeAnswer = (_key, _q, state) => (state.code.includes('retry(3)') ? 0.4 : 0.03)
+    const answer: FakeAnswer = (_key, _q, state) => (state.code.includes('retry(3)') ? 0.6 : 0.97)
     const { rule } = await run([file], { LINTOBOT_RULES: 'no magic numbers' }, answer, { config: SMALL_BUDGET })
     expect(rule('no magic numbers')).toMatchObject({ severity: 'ok', confidence: 0.4, min: 0.03, max: 0.4, areas: [], parts: 6 })
   })
@@ -170,7 +170,7 @@ describe('run', () => {
   test('the area follows the rule\'s own threshold, and a whole rule never has one', async () => {
     const file = write('big.js', BIG)
     const config = `${SMALL_BUDGET}files:\n  - pattern: "**/*.js"\n    rules:\n      - "no secrets": { error: 0.3 }\n      - "file is focused": { whole: true }\n`
-    const answer: FakeAnswer = (key, _q, state) => (key === 'file_is_focused' ? 0.02 : state.code.includes('retry(3)') ? 0.4 : 0.03)
+    const answer: FakeAnswer = (key, _q, state) => (key === 'file_is_focused' ? 0.02 : state.code.includes('retry(3)') ? 0.6 : 0.97)
     const { rule } = await run([file], {}, answer, { config })
     expect(rule('no secrets')).toMatchObject({ severity: 'error', areas: [{ start: 207, end: 412 }] })
     expect(rule('file is focused')).toMatchObject({ severity: 'error', confidence: 0.98 })
@@ -181,7 +181,7 @@ describe('run', () => {
   test('formulas see confidence and facts; a facts rule makes no call', async () => {
     const file = write('a.js', 'a()\n'.repeat(50))
     const config = 'files:\n  - pattern: "**/*.js"\n    rules:\n      - "no magic numbers":\n          error!: confidence > 0.5 and file.lines > 10\n      - "file is too long":\n          warning!: file.lines > 20\n      - "file is huge":\n          error!: file.lines > 800\n'
-    const { rule, client } = await run([file], {}, () => 0.6, { config })
+    const { rule, client } = await run([file], {}, () => 0.4, { config })
     expect(rule('no magic numbers')).toMatchObject({ severity: 'error', confidence: 0.6, formula: 'confidence > 0.5 and file.lines > 10' })
     expect(rule('file is too long')).toMatchObject({ severity: 'warning', formula: 'file.lines > 20' })
     expect(rule('file is too long').question).toBeUndefined()
@@ -193,7 +193,7 @@ describe('run', () => {
     const file = write('a.js', 'a()\n')
     const config = 'files:\n  - pattern: "**/*.js"\n    rules:\n      - "no secrets":\n          criteria: { yes: A literal key or password, no: Names of variables only }\n'
     const { client } = await run([file], {}, () => 0, { config })
-    expect(client.calls[0].questions.no_secrets.criteria).toEqual({ true: 'A literal key or password', false: 'Names of variables only' })
+    expect(client.calls[0].questions.no_secrets.criteria).toEqual({ true: 'Names of variables only', false: 'A literal key or password' })
   })
 
   test('a failed call is skipped, never passed', async () => {
@@ -213,7 +213,7 @@ describe('run', () => {
     const big = write('big.js', BIG)
     const failing = (found: number): FakeAnswer => (_key, _q, state) => {
       if (state.code.includes('f5()')) throw new Error('down')
-      return state.code.includes('retry(3)') ? found : 0.1
+      return state.code.includes('retry(3)') ? 1 - found : 0.9
     }
     const passed = await run([big], { LINTOBOT_RULES: 'no magic numbers' }, failing(0.2), { config: SMALL_BUDGET })
     expect(passed.rule('no magic numbers')).toMatchObject({ severity: 'skipped', reason: 'down' })
@@ -278,7 +278,7 @@ describe('composition', () => {
           max_lines: 10
 ${formulas}`
   const bySight: FakeAnswer = (_key, question, state) => {
-    if (!question.options) return 0.1
+    if (!question.options) return 0.9
     return state.code.includes('SELECT') ? { code: 0.2, sql: 0.8, other: 0 } : { code: 1, sql: 0, other: 0 }
   }
   const mix = (records: unknown[]) => records.find(record => (record as CompositionRecord).type === 'composition') as CompositionRecord

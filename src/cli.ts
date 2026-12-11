@@ -33,6 +33,7 @@ interface Flags {
   shell: boolean
   concurrency?: string
   config?: string
+  cwd?: string
   maxWarnings?: string
 }
 
@@ -73,13 +74,19 @@ function findUp(dir: string): string | undefined {
 /**
  * The config's folder is the project: patterns, context, cache and reported paths are relative to it.
  * `lintobot path/to/lintobot.yml` and `lintobot path/to/project` name it without -c.
+ * --cwd names the project apart from the config: the config is then looked for from there, or taken from -c.
  */
 function projectRoot(args: string[], flags: Flags): { cwd: string } {
   const cwd = process.cwd()
+  const dir = flags.cwd ? path.resolve(flags.cwd) : undefined
+  if (dir && !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new UsageError(`No folder ${flags.cwd}`)
   const first = args[0]
   if (!flags.config) {
     if (first && /\.ya?ml$/.test(first) && fs.existsSync(first) && fs.statSync(first).isFile()) flags.config = args.shift()
-    else {
+    else if (dir) {
+      const found = findUp(dir)
+      if (found) flags.config = path.join(found, CONFIG_NAME)
+    } else {
       // Like git: the nearest lintobot.yml above the first target, or above here.
       const start = first && fs.existsSync(first) ? path.resolve(first) : cwd
       const found = findUp(fs.statSync(start).isDirectory() ? start : path.dirname(start))
@@ -87,15 +94,15 @@ function projectRoot(args: string[], flags: Flags): { cwd: string } {
       if (found && first && found === start && found !== cwd) args.shift()
     }
   }
-  if (!flags.config) return { cwd }
+  if (!flags.config && !dir) return { cwd }
 
-  const config = path.resolve(flags.config)
-  if (!fs.existsSync(config)) throw new UsageError(`No config file ${flags.config}`)
-  const root = path.dirname(config)
+  const config = flags.config ? path.resolve(flags.config) : undefined
+  if (config && !fs.existsSync(config)) throw new UsageError(`No config file ${flags.config}`)
+  const root = dir ?? path.dirname(config!)
   args.splice(0, args.length, ...args.map(arg => path.relative(root, path.resolve(cwd, arg)) || '.'))
   if (flags.output) flags.output = path.resolve(cwd, flags.output)
   process.chdir(root)
-  flags.config = path.basename(config)
+  if (config) flags.config = path.relative(root, config)
   return { cwd }
 }
 
@@ -211,7 +218,8 @@ const program = new Command()
   .option('--no-cache', 'ask the model again for pieces already answered')
   .option('--no-shell', 'do not run the !sh commands of the config')
   .option('--concurrency <n>', 'model calls at a time')
-  .option('-c, --config <path>', 'config file (default: lintobot.yml); its folder becomes the working directory')
+  .option('-c, --config <path>', 'config file (default: lintobot.yml); its folder becomes the working directory, unless --cwd is given')
+  .option('--cwd <dir>', 'project folder to lint: patterns, cache and reported paths are relative to it; the config is -c, or the nearest lintobot.yml at or above it')
   .option('--max-warnings <n>', 'exit with 1 when there are more warnings than this')
   .addHelpText('after', ABOUT)
   .exitOverride()

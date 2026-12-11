@@ -299,7 +299,7 @@ files:
             docs!file: docs/helpers/$STEM.md
 ```
 
-`!file` reads a file, `!sh` runs a command, plain text is sent as is. `$FILE`, `$DIR`, `$STEM`, `$EXT` describe the file being linted. Paths and commands are relative to the config's folder. Each entry is cut to 4,000 bytes. `--no-shell` turns `!sh` off.
+`!file` reads a file, `!sh` runs a command, plain text is sent as is. `$FILE`, `$DIR`, `$STEM`, `$EXT` describe the file being linted. Paths and commands are relative to the config's folder, even under `--cwd`. Each entry is cut to 4,000 bytes. `--no-shell` turns `!sh` off.
 
 ### Large files
 
@@ -346,6 +346,7 @@ lintobot [files...]        files, folders or globs; everything in lintobot.yml w
   --no-shell
   --concurrency <n>
   -c, --config <path>
+  --cwd <dir>                  the project folder, when the config lives elsewhere
   --max-warnings <n>
 
 lintobot init [--force]    write a starter lintobot.yml into the current folder
@@ -354,12 +355,15 @@ lintobot skill [name] [--install]  print an agent skill (lintobot, linto-lint), 
 
 The folder of the config is the project: patterns, context paths, the cache and reported paths are relative to it, and its `.env` is loaded. The config is found like git finds a repository: the nearest `lintobot.yml` at or above the first path you name, or above where you stand.
 
+`--cwd <dir>` separates the two: the folder is the project (patterns, the cache, reported paths and its `.env`), while context paths stay relative to the config; the config is the one `-c` names, or the nearest `lintobot.yml` at or above that folder. Use it to lint a checkout with a config kept somewhere else.
+
 ```bash
 lintobot app/controllers                  # inside the project: only that folder
 lintobot path/to/project/app/controllers  # from anywhere: same, config found above it
 lintobot path/to/project                  # the whole project
 lintobot path/to/project --files app/controllers   # paths relative to the project
 lintobot -c path/to/other-config.yml      # a config with another name
+lintobot -c shared/lintobot.yml --cwd path/to/project   # config from one place, code from another
 ```
 
 Naming a folder or file narrows the run to the files in it that the config's patterns match.

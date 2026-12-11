@@ -190,6 +190,22 @@ describe('the project', () => {
     expect(fs.existsSync(path.join(elsewhere, '.lintobot'))).toBe(false)
   })
 
+  test('--cwd takes the code from one folder and the config from another', async () => {
+    reply = { broken: 0.05 }
+    const shared = path.join(dir, 'shared')
+    fs.mkdirSync(shared, { recursive: true })
+    fs.writeFileSync(path.join(shared, 'lint.yml'), 'files:\n  - pattern: "other/**/*.js"\n    rules:\n      - "no magic numbers"\n')
+    const config = path.join(shared, 'lint.yml')
+    expect(files((await lintobot(['-c', config, '--cwd', project, '--no-cache'], env, elsewhere)).records)).toEqual(['other/c.js'])
+    // Relative paths are from where lintobot is run; named files are narrowed from there too.
+    expect(files((await lintobot(['-c', '../shared/lint.yml', '--cwd', '../project', 'project/other', '--no-cache'], env, path.join(dir, 'elsewhere'))).records)).toEqual([])
+    expect(files((await lintobot(['-c', 'shared/lint.yml', '--cwd', 'project', 'project/other/c.js', '--no-cache'], env, dir)).records)).toEqual(['other/c.js'])
+    // Without -c, the config is the one at or above --cwd.
+    expect(files((await lintobot(['--cwd', project, '--no-cache'], env, elsewhere)).records)).toEqual(['app/a.js', 'app/deep/b.js'])
+    expect(fs.existsSync(path.join(shared, '.lintobot'))).toBe(false)
+    expect((await lintobot(['--cwd', path.join(dir, 'nowhere')], env, elsewhere)).code).toBe(2)
+  })
+
   test("the project's .env is loaded, and does not replace what is already set", async () => {
     reply = { broken: 0.05 }
     fs.writeFileSync(path.join(project, '.env'), 'LINTOBOT_API_KEY="from-env-file"\nLINTOBOT_FORMAT=json\n')

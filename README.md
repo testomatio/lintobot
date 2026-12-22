@@ -65,7 +65,7 @@ npm install -g lintobot      # or run once: npx lintobot
 Pick a model and give the provider's key, in the environment or in a `.env` file where you run it:
 
 ```bash
-LINTOBOT_MODEL=openrouter/typesafe/jev-1.14
+LINTOBOT_MODEL=openrouter/~typesafe/jev-latest
 OPENROUTER_API_KEY=...
 ```
 
@@ -83,7 +83,7 @@ lintobot src/ --dry-run       # see what would be sent and the exact questions; 
 
 | `LINTOBOT_MODEL` | Key |
 |---|---|
-| `openrouter/typesafe/jev-1.14` | `OPENROUTER_API_KEY` |
+| `openrouter/~typesafe/jev-latest` | `OPENROUTER_API_KEY` |
 | `aimlapi/typesafe/jev-1.14` | `AIMLAPI_API_KEY` |
 | `typesafe/jev-latest` | `TYPESAFE_API_KEY` and `TYPESAFE_BASE_URL` |
 | `cloudflare/@cf/cloudflare/clef` | `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` |
@@ -92,12 +92,20 @@ lintobot src/ --dry-run       # see what would be sent and the exact questions; 
 
 Only OpenRouter has been run against the real service so far. `LINTOBOT_API_KEY` and `LINTOBOT_BASE_URL` override the provider's defaults.
 
+The model is taken from `--model`, then `LINTOBOT_MODEL`, then `model:` in `lintobot.yml`:
+
+```bash
+lintobot src/ --model openrouter/typesafe/jev-1.14
+```
+
+`~typesafe/jev-latest` is OpenRouter's alias of the newest Jev. A new version can move confidences: pin one (`openrouter/typesafe/jev-1.14`) when thresholds must stay put. Cached answers are kept by the name you give, so after the alias moves, unchanged code keeps its old answers until you delete `.lintobot/cache/`.
+
 ## Rules
 
 `lintobot.yml`:
 
 ```yaml
-model: openrouter/typesafe/jev-1.14
+model: openrouter/~typesafe/jev-latest
 
 files:
   - pattern: "src/**/*.js"
@@ -336,6 +344,7 @@ Other variables: `LINTOBOT_ERROR`, `LINTOBOT_WARNING`, `LINTOBOT_PART_LINES`, `L
 
 ```
 lintobot [files...]        files, folders or globs; everything in lintobot.yml when omitted
+  --model <provider/model>     wins over LINTOBOT_MODEL and the config
   --format pretty|json|jsonl|markdown   pretty on a terminal, jsonl when piped
   -o, --output <file>
   --files <path>               relative to the project; repeatable

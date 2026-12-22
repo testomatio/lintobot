@@ -38,9 +38,12 @@ export const PROVIDERS: Record<string, Provider> = {
   'cloudflare-workers-ai': { ...cloudflare, key: 'CLOUDFLARE_API_KEY' },
 }
 
+/** What `lintobot init` writes: OpenRouter's alias of the newest Jev. */
+export const DEFAULT_MODEL = 'openrouter/~typesafe/jev-latest'
+
 /** `<provider>/<model id>`: everything before the first slash names the provider. */
 export function parseModel(value: string | undefined, env: Env = process.env): Target {
-  if (!value) throw new Error('No model set. Set LINTOBOT_MODEL, for example LINTOBOT_MODEL=openrouter/typesafe/jev-1.14')
+  if (!value) throw new Error(`No model set. Use --model or set LINTOBOT_MODEL, for example LINTOBOT_MODEL=${DEFAULT_MODEL}`)
   const slash = value.indexOf('/')
   const name = slash < 0 ? value : value.slice(0, slash)
   const provider = PROVIDERS[name]

@@ -19,6 +19,7 @@ import skill from './skill/SKILL.md' with { type: 'text' }
 import lintoLintSkill from './skill/linto-lint/SKILL.md' with { type: 'text' }
 
 interface Flags {
+  model?: string
   format?: string
   output?: string
   rule: string[]
@@ -126,6 +127,7 @@ async function main(args: string[], flags: Flags): Promise<number> {
 
   const config = loadConfig(flags.config)
   config.concurrency = count(flags.concurrency, '--concurrency') ?? config.concurrency
+  config.model = flags.model ?? config.model
   config.shell = flags.shell
   if (config.concurrency < 1) throw new UsageError('Concurrency must be at least 1')
   for (const warning of config.warnings) process.stderr.write(`warning: ${warning}\n`)
@@ -205,6 +207,7 @@ const program = new Command()
   .description('A code linter whose rules are plain-language sentences answered by a decision model')
   .version(pkg.version)
   .argument('[files...]', 'files, folders or globs; all files matched by lintobot.yml when omitted. A first argument that is a config file, or a folder holding lintobot.yml, selects that project')
+  .option('--model <provider/model>', 'model to ask, over LINTOBOT_MODEL and the config; with init, the one to write')
   .option('--format <format>', `output format: ${FORMATS.join(', ')} (pretty on a terminal, jsonl otherwise)`)
   .option('-o, --output <file>', 'write the report to a file')
   .option('--files <path>', 'file, folder or glob relative to the project, i.e. to the config (repeatable)', (value, list: string[]) => [...list, value], [])
@@ -238,7 +241,7 @@ program
       throw new UsageError(`${CONFIG_NAME} already exists here`, 'Use --force to replace it')
     }
     const files = findFiles(['.'], null, DEFAULT_IGNORE)
-    fs.writeFileSync(CONFIG_NAME, starterConfig(files, process.env.LINTOBOT_MODEL || undefined))
+    fs.writeFileSync(CONFIG_NAME, starterConfig(files, program.opts<Flags>().model || process.env.LINTOBOT_MODEL || undefined))
     process.stdout.write(
       `Created ${CONFIG_NAME} for ${files.length} code file${files.length === 1 ? "" : "s"}.\n` +
         `  Edit its rules, then run: lintobot --dry-run\n` +

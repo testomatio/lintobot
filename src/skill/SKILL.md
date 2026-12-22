@@ -29,7 +29,7 @@ lintobot --diff              # only lines added since the last commit (a new fil
 lintobot --diff origin/main  # only lines this branch adds
 ```
 
-Needs `LINTOBOT_MODEL` and the provider's key in the environment or `.env`. Exit codes: `0` clean, `1` errors, `2` bad config, `3` model unreachable.
+Needs a model (`--model`, `LINTOBOT_MODEL` or `model:` in the config) and the provider's key in the environment or `.env`. Exit codes: `0` clean, `1` errors, `2` bad config, `3` model unreachable.
 
 In the report ❌ is an error, ⚠️ a warning, ✅ passed. The percent is the confidence that the rule is broken; `lines 120–300` is the part of a large file where it failed.
 

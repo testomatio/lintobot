@@ -30,6 +30,25 @@ files:
       - "logic is easy to follow":
           $if!: file.complexity > 20
 
+      - "functions that serve a single purpose are grouped in a class":
+          whole: true
+          criteria:
+            yes: Functions working together on one job are methods of a class, or the functions are unrelated helpers
+            no: Several isolated functions do one job together, passing the same inputs to each other
+          hint: Make a class - shared inputs in the constructor, helpers as private methods.
+
+      - "no useless ternary operations":
+          criteria:
+            yes: A ternary is nested, picks between whole behaviours, or could be an early return, a plain if, ?? or ?.
+            no: There is no ternary, or it is a short choice between two simple values
+          hint: Use an early return, a plain if, ?? or ?. instead.
+
+      - "no complex if/else chains that a switch can replace":
+          criteria:
+            yes: An if / else if / else chain, or a row of ifs, compares the same value with several constants
+            no: There is no such chain, or its conditions test different things
+          hint: Use switch/case, or a class per case when each one has its own behaviour.
+
       - "no swallowed errors":
           ask: Does the code catch an error and ignore it without handling or reporting it?
           max_lines: 120

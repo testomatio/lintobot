@@ -30,6 +30,10 @@ files:
       - "logic is easy to follow":
           $if!: file.complexity > 20
 
+      - "functions that serve a single purpose are grouped in a class"
+      - "no useless ternary operations"
+      - "no complex if/else chains that a switch can replace"
+
       - "no swallowed errors":
           ask: Does the code catch an error and ignore it without handling or reporting it?
           max_lines: 120

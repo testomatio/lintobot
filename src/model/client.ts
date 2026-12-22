@@ -1,4 +1,5 @@
-import { z } from 'zod'
+import { adapterFor, type Reply } from './adapters.ts'
+import { ModelError } from './errors.ts'
 import type { Target } from './providers.ts'
 
 export interface Question {
@@ -30,12 +31,6 @@ export interface DecisionClient {
   decide(state: unknown, questions: Record<string, Question>): Promise<Decision>
 }
 
-export class ModelError extends Error {
-  constructor(message: string, readonly status?: number) {
-    super(message)
-  }
-}
-
 export interface ClientOptions {
   retries?: number
   backoffMs?: number
@@ -43,92 +38,14 @@ export interface ClientOptions {
   fetch?: typeof fetch
 }
 
-const usageShape = z
-  .object({ input_tokens: z.number(), output_tokens: z.number(), cost: z.number() })
-  .partial()
-  .optional()
-
-const typesafeResponse = z.object({
-  model: z.string().optional(),
-  answers: z.record(z.string(), z.unknown()).default({}),
-  usage: usageShape,
-})
-
-const openaiResponse = z.object({
-  model: z.string().optional(),
-  answers: z.array(z.unknown()).default([]),
-  usage: usageShape,
-  provider_metadata: z.object({ gateway: z.object({ cost: z.coerce.number() }).partial() }).partial().optional(),
-})
-
-const noul = z.object({ type: z.literal('noul'), noul: z.number().min(0).max(1) })
-const choice = z.object({ type: z.literal('choice'), probabilities: z.record(z.string(), z.number().min(0).max(1)) })
-const predicate = z.object({ type: z.literal('predicate'), name: z.string(), probability: z.number().min(0).max(1) })
-
-export function requestBody(target: Target, state: unknown, questions: Record<string, Question>): unknown {
-  if (target.wire === 'typesafe') {
-    return {
-      model: target.model,
-      state,
-      questions: Object.fromEntries(
-        Object.entries(questions).map(([key, q]) => [
-          key,
-          q.options
-            ? { type: 'choice', instructions: q.instructions, criteria: q.options }
-            : { type: 'noul', instructions: q.instructions, ...(q.criteria && { criteria: q.criteria }) },
-        ]),
-      ),
-    }
-  }
-  if (Object.values(questions).some(q => q.options)) {
-    throw new ModelError(`composition rules are not supported through the ${target.provider} provider yet`)
-  }
-  return {
-    model: target.model,
-    input: typeof state === 'string' ? state : JSON.stringify(state),
-    questions: Object.entries(questions).map(([name, q]) => ({
-      type: 'predicate',
-      name,
-      instructions: q.criteria ? `${q.instructions}\nYes when: ${q.criteria.true}\nNo when: ${q.criteria.false}` : q.instructions,
-    })),
-  }
-}
-
-/** A refusal, a missing key or an unexpected answer type is null: not answered. */
-export function parseResponse(target: Target, data: unknown, keys: string[]): Omit<Decision, 'ms'> {
-  const answers: Record<string, Answer | null> = Object.fromEntries(keys.map(key => [key, null]))
-  const usage = (u: z.infer<typeof usageShape>, cost?: number): Usage => ({
-    input_tokens: u?.input_tokens ?? 0,
-    output_tokens: u?.output_tokens ?? 0,
-    ...((u?.cost ?? cost) !== undefined && { cost: u?.cost ?? cost }),
-  })
-
-  if (target.wire === 'typesafe') {
-    const body = typesafeResponse.parse(data)
-    for (const key of keys) {
-      const answer = noul.safeParse(body.answers[key])
-      if (answer.success) answers[key] = answer.data.noul
-      const picked = choice.safeParse(body.answers[key])
-      if (picked.success) answers[key] = picked.data.probabilities
-    }
-    return { answers, usage: usage(body.usage), model: body.model ?? target.model }
-  }
-
-  const body = openaiResponse.parse(data)
-  for (const item of body.answers) {
-    const answer = predicate.safeParse(item)
-    if (answer.success && answer.data.name in answers) answers[answer.data.name] = answer.data.probability
-  }
-  return { answers, usage: usage(body.usage, body.provider_metadata?.gateway?.cost), model: body.model ?? target.model }
-}
-
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 export function createClient(target: Target, options: ClientOptions = {}): DecisionClient {
   const { retries = 3, backoffMs = 500, timeoutMs = 60_000 } = options
   const send = options.fetch ?? fetch
+  const adapter = adapterFor(target)
 
-  async function attempt(body: string, keys: string[]): Promise<Omit<Decision, 'ms'>> {
+  async function attempt(body: string, keys: string[]): Promise<Reply> {
     let response: Response
     let text: string
     try {
@@ -142,9 +59,9 @@ export function createClient(target: Target, options: ClientOptions = {}): Decis
     } catch (error) {
       throw new ModelError(`${target.provider} is unreachable: ${(error as Error).message}`)
     }
-    if (!response.ok) throw new ModelError(`${target.provider} answered ${response.status}: ${errorMessage(text)}`, response.status)
+    if (!response.ok) throw new ModelError(`${target.provider} answered ${response.status}: ${adapter.errorMessage(text)}`, response.status)
     try {
-      return parseResponse(target, JSON.parse(text), keys)
+      return adapter.response(JSON.parse(text), keys)
     } catch {
       throw new ModelError(`${target.provider} sent an answer lintobot cannot read: ${text.slice(0, 200)}`, response.status)
     }
@@ -153,7 +70,7 @@ export function createClient(target: Target, options: ClientOptions = {}): Decis
   return {
     model: target.model,
     async decide(state, questions) {
-      const body = JSON.stringify(requestBody(target, state, questions))
+      const body = JSON.stringify(adapter.request(state, questions))
       const keys = Object.keys(questions)
       const started = performance.now()
       for (let tries = 0; ; tries++) {
@@ -169,12 +86,4 @@ export function createClient(target: Target, options: ClientOptions = {}): Decis
       }
     },
   }
-}
-
-function errorMessage(text: string): string {
-  try {
-    const { error } = JSON.parse(text)
-    if (error?.message) return error.code ? `${error.message} (${error.code})` : error.message
-  } catch {}
-  return text.slice(0, 300)
 }

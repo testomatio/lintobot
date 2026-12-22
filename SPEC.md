@@ -34,7 +34,7 @@ Checked against the AI SDK, Vercel AI Gateway and AI/ML API docs on 2026-12-03:
 | Dev tasks | **Bunosh** `Bunoshfile.js`: build, release, calibrate | Task runner for the repo's own chores |
 | CLI framework | **commander** | Default command with file args, help topics, strict exit codes, nothing required on the user's side |
 | Language | **TypeScript** shipped as JS: `bun build --target=node` → `dist/`, `tsc --emitDeclarationOnly`; optional `bun build --compile` binaries | Runs under `npx`, `bunx`, standalone |
-| Model access | Own thin client (`fetch` + zod) over a **provider table**; no SDK | OpenRouter, AI/ML API and TypeSafe all speak the same request (`state` + `questions` map, `noul`); Vercel AI Gateway speaks an OpenAI-style variant. Two small wire formats cover all four, and a provider is one table row. The AI SDK's `experimental_decide` stays an option if we later need its other providers |
+| Model access | Own thin client (`fetch` + zod) over a **provider table**; no SDK | OpenRouter, AI/ML API and TypeSafe all speak the same request (`state` + `questions` map, `noul`); Vercel AI Gateway speaks an OpenAI-style variant. Cloudflare Workers AI wraps the TypeSafe request. One small adapter class per wire format covers them all, and a provider is one table row. The AI SDK's `experimental_decide` stays an option if we later need its other providers |
 | Config | **scripted-yaml** (`scripted-yaml` 0.3.x): `lintobot.yml` checked against a schema kept inside lintobot, FEEL formulas for conditions | Rules stay readable sentences; anything numeric is a formula, validated before a single token is spent |
 | File facts | In-process, all JS/WASM: `sloc` (line counts), `linguist-js` (language, generated/vendored detection), `web-tree-sitter` + prebuilt grammars (functions, complexity) (§5) | Nothing for the user to install; works on every platform |
 | Output | `picocolors` + hand-rolled reporter | Must degrade cleanly when piped |
@@ -124,6 +124,8 @@ One string picks the provider and the model: everything before the first `/` is 
 | `openrouter/typesafe/jev-1.14` | OpenRouter | `openrouter.ai/api/alpha/decisions` | `OPENROUTER_API_KEY` |
 | `aimlapi/typesafe/jev-1.14` | AI/ML API | `api.aimlapi.com/v1/decisions` | `AIMLAPI_API_KEY` |
 | `typesafe/jev-latest` | TypeSafe direct | `$TYPESAFE_BASE_URL/v1/systemone` | `TYPESAFE_API_KEY` |
+| `cloudflare/@cf/cloudflare/clef` | Cloudflare Workers AI | `api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/ai/run`, the TypeSafe request as `input`, the answer under `result` | `CLOUDFLARE_API_TOKEN` |
+| `cloudflare-workers-ai/@cf/cloudflare/clef` | the same, under testeiya's names | as above | `CLOUDFLARE_API_KEY` |
 | `gateway/typesafe-ai/jev` | Vercel AI Gateway | `ai-gateway.vercel.sh/v1/decisions` | `AI_GATEWAY_API_KEY` |
 
 - The key is read from the provider's usual variable; `LINTOBOT_API_KEY` overrides it, `LINTOBOT_BASE_URL` overrides the endpoint (proxies, self-hosted).
@@ -503,7 +505,7 @@ src/
   facts/            file facts
   rules/            sentence → question, composition → choice question
   files/            glob, git diff, pieces
-  model/            LINTOBOT_MODEL parsing, provider table, two wire formats, fake for tests
+  model/            LINTOBOT_MODEL parsing, provider table, an adapter per wire format, fake for tests
   engine/           planner, runner, cache, shares, severities
   report/           pretty (bars), json, jsonl, markdown, github
   skill/SKILL.md

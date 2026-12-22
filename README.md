@@ -86,6 +86,8 @@ lintobot src/ --dry-run       # see what would be sent and the exact questions; 
 | `openrouter/typesafe/jev-1.14` | `OPENROUTER_API_KEY` |
 | `aimlapi/typesafe/jev-1.14` | `AIMLAPI_API_KEY` |
 | `typesafe/jev-latest` | `TYPESAFE_API_KEY` and `TYPESAFE_BASE_URL` |
+| `cloudflare/@cf/cloudflare/clef` | `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` |
+| `cloudflare-workers-ai/@cf/cloudflare/clef` | `CLOUDFLARE_API_KEY` and `CLOUDFLARE_ACCOUNT_ID` |
 | `gateway/typesafe-ai/jev` | `AI_GATEWAY_API_KEY` |
 
 Only OpenRouter has been run against the real service so far. `LINTOBOT_API_KEY` and `LINTOBOT_BASE_URL` override the provider's defaults.
@@ -280,7 +282,7 @@ app/jobs/cleanup_job.rb
 
 The report reads as a sentence about the file because the largest category is printed by its description, so write descriptions that way. Two ways to fail a wrong purpose: require the right one (`share.project < 0.7`) or cap the catch-all (`share.other > 0.7`). With no formula at all you get a map of what every file is for and nothing fails.
 
-It is always listed in the report, passed or not; `--quiet` drops the passed ones. The `json` and `jsonl` record has `"type":"composition"` with `share`, and `areas`: per category, the lines of the pieces that are mostly it. One call is made per piece, so a long file costs more calls than a check does. With `--diff`, a composition is measured only on new files: added lines alone cannot say what a file is made of. It needs a provider on the TypeSafe wire (OpenRouter, AI/ML API, TypeSafe); the Vercel gateway is not supported for it yet.
+It is always listed in the report, passed or not; `--quiet` drops the passed ones. The `json` and `jsonl` record has `"type":"composition"` with `share`, and `areas`: per category, the lines of the pieces that are mostly it. One call is made per piece, so a long file costs more calls than a check does. With `--diff`, a composition is measured only on new files: added lines alone cannot say what a file is made of. It needs a provider on the TypeSafe wire (OpenRouter, AI/ML API, TypeSafe, Cloudflare Workers AI); the Vercel gateway is not supported for it yet.
 
 ### Context
 

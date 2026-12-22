@@ -1,10 +1,11 @@
 import path from 'node:path'
+import { DEFAULT_MODEL } from '../model/providers.ts'
 
 const OUTPUT_DIRS = ['dist', 'build', 'vendor', 'coverage', 'tmp', 'log']
 const MAX_EXTENSIONS = 3
 
 /** A starter lintobot.yml for a project, from the code files found in it. */
-export function starterConfig(files: string[], model = 'openrouter/typesafe/jev-1.14'): string {
+export function starterConfig(files: string[], model = DEFAULT_MODEL): string {
   const source = files.filter(file => !OUTPUT_DIRS.includes(file.split('/')[0]!))
   const counts = new Map<string, number>()
   for (const file of source) {

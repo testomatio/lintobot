@@ -1,4 +1,4 @@
-model: openrouter/typesafe/jev-1.14
+model: openrouter/~typesafe/jev-latest
 
 defaults:
   error: 0.9

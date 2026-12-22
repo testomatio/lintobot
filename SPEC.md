@@ -45,7 +45,7 @@ The name is **lintobot** everywhere: npm package, command, `lintobot.yml`, the `
 
 ```yaml
 # lintobot.yml
-model: openrouter/typesafe/jev-1.14   # <provider>/<model id>; pin a version, aliases shift thresholds
+model: openrouter/~typesafe/jev-latest   # <provider>/<model id>; an alias follows new versions, pin one to keep thresholds stable
 
 defaults:
   error: 0.9                      # confidence at or above → error
@@ -117,11 +117,11 @@ How scripted-yaml is used:
 
 ### Model and providers
 
-One string picks the provider and the model: everything before the first `/` is the provider, the rest is that provider's model id. `LINTOBOT_MODEL` overrides `model:`, so a connection needs no config file at all.
+One string picks the provider and the model: everything before the first `/` is the provider, the rest is that provider's model id. `--model` overrides `LINTOBOT_MODEL`, which overrides `model:`, so a connection needs no config file at all.
 
 | `LINTOBOT_MODEL` | Provider | Endpoint | Key |
 |---|---|---|---|
-| `openrouter/typesafe/jev-1.14` | OpenRouter | `openrouter.ai/api/alpha/decisions` | `OPENROUTER_API_KEY` |
+| `openrouter/~typesafe/jev-latest` | OpenRouter | `openrouter.ai/api/alpha/decisions` | `OPENROUTER_API_KEY` |
 | `aimlapi/typesafe/jev-1.14` | AI/ML API | `api.aimlapi.com/v1/decisions` | `AIMLAPI_API_KEY` |
 | `typesafe/jev-latest` | TypeSafe direct | `$TYPESAFE_BASE_URL/v1/systemone` | `TYPESAFE_API_KEY` |
 | `cloudflare/@cf/cloudflare/clef` | Cloudflare Workers AI | `api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/ai/run`, the TypeSafe request as `input`, the answer under `result` | `CLOUDFLARE_API_TOKEN` |
@@ -399,7 +399,7 @@ One call per piece with every applicable check as a question; composition pieces
 
 ### 6.4 Cache
 
-Key = hash(model id, question + criteria, state), in `.lintobot/cache/`. Unchanged pieces cost nothing on re-run and results stay stable between runs.
+Key = hash(model id, question + criteria, state), in `.lintobot/cache/`. The model id is the one configured, so answers cached under an alias stay when it moves to a new version. Unchanged pieces cost nothing on re-run and results stay stable between runs.
 
 ### 6.5 Explaining (optional, late)
 
@@ -428,7 +428,7 @@ lintobot skill [--install]     print (or install) the agent skill
 lintobot help [topic]          config, rules, composition, diff, formats, agents, exit-codes
 ```
 
-Flags: `--diff [ref]`, `--staged`, `--format pretty|json|jsonl|markdown|github`, `-o <file>`, `--rule <id>`, `--explain`, `--dry-run`, `--max-cost <usd>`, `--max-warnings <n>`, `--quiet` (problems only), `--no-cache`, `--concurrency <n>`, `-c <path>`.
+Flags: `--diff [ref]`, `--staged`, `--format pretty|json|jsonl|markdown|github`, `-o <file>`, `--model <provider/model>`, `--rule <id>`, `--explain`, `--dry-run`, `--max-cost <usd>`, `--max-warnings <n>`, `--quiet` (problems only), `--no-cache`, `--concurrency <n>`, `-c <path>`.
 
 Exit codes: `0` clean · `1` errors (or warnings over `--max-warnings`) · `2` bad usage or config · `3` model unreachable. A piece whose call failed is reported as skipped, never as passed.
 

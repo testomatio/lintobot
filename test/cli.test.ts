@@ -10,6 +10,7 @@ let server: ReturnType<typeof Bun.serve>
 /** How sure the stand-in provider is that every rule is broken (and every info statement false), or the HTTP status it fails with. */
 let reply: { broken: number } | { status: number } = { broken: 0.05 }
 let requests = 0
+let asked = ''
 
 beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lintobot-cli-'))
@@ -23,7 +24,8 @@ beforeAll(() => {
     async fetch(request) {
       requests++
       if ('status' in reply) return Response.json({ error: { code: 'nope', message: 'Not today' } }, { status: reply.status })
-      const { questions } = (await request.json()) as { questions: Record<string, unknown> }
+      const { questions, model } = (await request.json()) as { questions: Record<string, unknown>; model: string }
+      asked = model
       const yes = 1 - reply.broken
       const answers = Object.fromEntries(Object.keys(questions).map(key => [key, { type: 'noul', noul: yes }]))
       return Response.json({ model: 'jev-test', answers, usage: { input_tokens: 100, output_tokens: 2, cost: 0.000004 } })
@@ -107,6 +109,18 @@ describe('exit codes', () => {
 })
 
 describe('running', () => {
+  test('--model wins over LINTOBOT_MODEL, which wins over the config', async () => {
+    reply = { broken: 0.05 }
+    fs.writeFileSync(path.join(dir, 'model.yml'), 'model: openrouter/from/config\n')
+    const ask = async (args: string[], env: Record<string, string>) => {
+      expect((await lintobot(['src', '--no-cache', '-c', 'model.yml', ...args], env)).code).toBe(0)
+      return asked
+    }
+    expect(await ask([], { LINTOBOT_MODEL: '' })).toBe('from/config')
+    expect(await ask([], { LINTOBOT_MODEL: 'openrouter/from/env' })).toBe('from/env')
+    expect(await ask(['--model', 'openrouter/~from/flag'], { LINTOBOT_MODEL: 'openrouter/from/env' })).toBe('~from/flag')
+  })
+
   test('--dry-run sends nothing and needs no model', async () => {
     requests = 0
     const { code, records } = await lintobot(['src', '--dry-run'], { LINTOBOT_MODEL: '' })
@@ -275,7 +289,7 @@ describe('init', () => {
     const first = await lintobot(['init'], env, project)
     expect(first.code).toBe(0)
     expect(first.stdout).toContain('Created lintobot.yml for 4 code files')
-    expect(config()).toContain('model: openrouter/typesafe/jev-1.14\n')
+    expect(config()).toContain('model: openrouter/~typesafe/jev-latest\n')
     expect(config()).toContain('  - pattern: "**/*.{rb,js}"')
     expect(config()).toContain('ignore:\n  - "dist/**"')
     expect(parseConfig(config()).entries[0]).toMatchObject({ patterns: ['**/*.{rb,js}'] })
@@ -286,6 +300,8 @@ describe('init', () => {
     fs.writeFileSync(path.join(project, 'lintobot.yml'), 'old')
     expect((await lintobot(['init', '--force'], env, project)).code).toBe(0)
     expect(config()).toStartWith('model: ')
+    expect((await lintobot(['init', '--force', '--model', 'gateway/typesafe-ai/jev'], env, project)).code).toBe(0)
+    expect(config()).toStartWith('model: gateway/typesafe-ai/jev\n')
 
     const plan = await lintobot(['--dry-run'], env, project)
     expect(plan.records.at(-1)).toMatchObject({ type: 'plan-summary', files: 3 })

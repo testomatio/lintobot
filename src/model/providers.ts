@@ -1,4 +1,4 @@
-export type Wire = 'typesafe' | 'openai'
+export type Wire = 'typesafe' | 'cloudflare' | 'openai'
 export type Env = Record<string, string | undefined>
 
 export interface Target {
@@ -16,6 +16,13 @@ interface Provider {
   wire: Wire
 }
 
+const cloudflare: Provider = {
+  url: env => env.CLOUDFLARE_ACCOUNT_ID && `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/ai/run`,
+  urlHint: 'CLOUDFLARE_ACCOUNT_ID',
+  key: 'CLOUDFLARE_API_TOKEN',
+  wire: 'cloudflare',
+}
+
 export const PROVIDERS: Record<string, Provider> = {
   openrouter: { url: () => 'https://openrouter.ai/api/alpha/decisions', key: 'OPENROUTER_API_KEY', wire: 'typesafe' },
   aimlapi: { url: () => 'https://api.aimlapi.com/v1/decisions', key: 'AIMLAPI_API_KEY', wire: 'typesafe' },
@@ -25,7 +32,10 @@ export const PROVIDERS: Record<string, Provider> = {
     key: 'TYPESAFE_API_KEY',
     wire: 'typesafe',
   },
+  cloudflare,
   gateway: { url: () => 'https://ai-gateway.vercel.sh/v1/decisions', key: 'AI_GATEWAY_API_KEY', wire: 'openai' },
+  // The names testeiya and its hub use for the same service.
+  'cloudflare-workers-ai': { ...cloudflare, key: 'CLOUDFLARE_API_KEY' },
 }
 
 /** `<provider>/<model id>`: everything before the first slash names the provider. */

@@ -61,14 +61,16 @@ const openaiResponse = z.object({
   provider_metadata: z.object({ gateway: z.object({ cost: z.coerce.number() }).partial() }).partial().optional(),
 })
 
+/** Workers AI wraps the answer in `result`; a third-party model's is a run record holding its own `result`. */
+const cloudflareResponse = z.object({ result: z.looseObject({ result: z.unknown().optional() }) })
+
 const noul = z.object({ type: z.literal('noul'), noul: z.number().min(0).max(1) })
 const choice = z.object({ type: z.literal('choice'), probabilities: z.record(z.string(), z.number().min(0).max(1)) })
 const predicate = z.object({ type: z.literal('predicate'), name: z.string(), probability: z.number().min(0).max(1) })
 
 export function requestBody(target: Target, state: unknown, questions: Record<string, Question>): unknown {
-  if (target.wire === 'typesafe') {
-    return {
-      model: target.model,
+  if (target.wire !== 'openai') {
+    const input = {
       state,
       questions: Object.fromEntries(
         Object.entries(questions).map(([key, q]) => [
@@ -79,6 +81,8 @@ export function requestBody(target: Target, state: unknown, questions: Record<st
         ]),
       ),
     }
+    // Workers AI takes the TypeSafe request as the run's `input`.
+    return target.wire === 'cloudflare' ? { model: target.model, input } : { model: target.model, ...input }
   }
   if (Object.values(questions).some(q => q.options)) {
     throw new ModelError(`composition rules are not supported through the ${target.provider} provider yet`)
@@ -103,8 +107,8 @@ export function parseResponse(target: Target, data: unknown, keys: string[]): Om
     ...((u?.cost ?? cost) !== undefined && { cost: u?.cost ?? cost }),
   })
 
-  if (target.wire === 'typesafe') {
-    const body = typesafeResponse.parse(data)
+  if (target.wire !== 'openai') {
+    const body = typesafeResponse.parse(target.wire === 'cloudflare' ? cloudflareResult(data) : data)
     for (const key of keys) {
       const answer = noul.safeParse(body.answers[key])
       if (answer.success) answers[key] = answer.data.noul
@@ -171,9 +175,16 @@ export function createClient(target: Target, options: ClientOptions = {}): Decis
   }
 }
 
+function cloudflareResult(data: unknown): unknown {
+  const { result } = cloudflareResponse.parse(data)
+  return 'answers' in result ? result : result.result
+}
+
 function errorMessage(text: string): string {
   try {
-    const { error } = JSON.parse(text)
+    const body = JSON.parse(text)
+    // Cloudflare lists its errors.
+    const error = body.error ?? body.errors?.[0]
     if (error?.message) return error.code ? `${error.message} (${error.code})` : error.message
   } catch {}
   return text.slice(0, 300)

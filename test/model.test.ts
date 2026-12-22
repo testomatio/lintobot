@@ -16,6 +16,12 @@ describe('LINTOBOT_MODEL', () => {
     expect(parseModel('typesafe/jev-latest', { TYPESAFE_API_KEY: 'k', TYPESAFE_BASE_URL: 'https://ts.example/' })).toMatchObject({
       model: 'jev-latest', url: 'https://ts.example/v1/systemone',
     })
+    expect(parseModel('cloudflare/@cf/cloudflare/clef', { CLOUDFLARE_API_TOKEN: 'k', CLOUDFLARE_ACCOUNT_ID: 'acc' })).toEqual({
+      provider: 'cloudflare', model: '@cf/cloudflare/clef', url: 'https://api.cloudflare.com/client/v4/accounts/acc/ai/run', apiKey: 'k', wire: 'cloudflare',
+    })
+    expect(parseModel('cloudflare-workers-ai/@cf/cloudflare/clef', { CLOUDFLARE_API_KEY: 'k', CLOUDFLARE_ACCOUNT_ID: 'acc' })).toEqual({
+      provider: 'cloudflare-workers-ai', model: '@cf/cloudflare/clef', url: 'https://api.cloudflare.com/client/v4/accounts/acc/ai/run', apiKey: 'k', wire: 'cloudflare',
+    })
   })
 
   test('LINTOBOT_API_KEY and LINTOBOT_BASE_URL override the provider', () => {
@@ -26,14 +32,16 @@ describe('LINTOBOT_MODEL', () => {
   test('says what to set', () => {
     expect(() => parseModel(undefined, {})).toThrow(/LINTOBOT_MODEL/)
     expect(() => parseModel('jev', {})).toThrow(/<provider>\/<model>/)
-    expect(() => parseModel('acme/jev', {})).toThrow(/openrouter, aimlapi, typesafe, gateway/)
+    expect(() => parseModel('acme/jev', {})).toThrow(/openrouter, aimlapi, typesafe, cloudflare, gateway/)
     expect(() => parseModel('openrouter/', { OPENROUTER_API_KEY: 'k' })).toThrow(/<provider>\/<model>/)
     expect(() => parseModel('openrouter/typesafe/jev-1.14', {})).toThrow(/OPENROUTER_API_KEY/)
     expect(() => parseModel('typesafe/jev-latest', { TYPESAFE_API_KEY: 'k' })).toThrow(/TYPESAFE_BASE_URL/)
+    expect(() => parseModel('cloudflare/@cf/cloudflare/clef', { CLOUDFLARE_API_TOKEN: 'k' })).toThrow(/CLOUDFLARE_ACCOUNT_ID/)
   })
 })
 
 const typesafe: Target = { provider: 'openrouter', model: 'typesafe/jev-1.14', url: 'http://model.test/decisions', apiKey: 'k', wire: 'typesafe' }
+const cloudflare: Target = { ...typesafe, provider: 'cloudflare', model: '@cf/cloudflare/clef', wire: 'cloudflare' }
 const gateway: Target = { ...typesafe, provider: 'gateway', model: 'typesafe-ai/jev', wire: 'openai' }
 const questions = {
   magic: { instructions: 'Magic numbers?' },
@@ -74,6 +82,16 @@ describe('wire formats', () => {
       usage: { input_tokens: 120, output_tokens: 4, cost: 0.00001 },
       model: 'jev-1.14.0',
     })
+  })
+
+  test('Workers AI: the TypeSafe request as the run input, the answer under result', () => {
+    const { model, ...input } = requestBody({ ...typesafe, model: '@cf/cloudflare/clef' }, { code: 'x' }, questions) as Record<string, unknown>
+    expect(requestBody(cloudflare, { code: 'x' }, questions)).toEqual({ model, input })
+    const result = { model: 'clef', answers: { a: { type: 'noul', noul: 0.94 }, mix: { type: 'choice', probabilities: { sql: 1 } } }, usage: { input_tokens: 120, output_tokens: 0 } }
+    const decision = { answers: { a: 0.94, mix: { sql: 1 } }, usage: { input_tokens: 120, output_tokens: 0 }, model: 'clef' }
+    expect(parseResponse(cloudflare, { success: true, result }, ['a', 'mix'])).toEqual(decision)
+    expect(parseResponse(cloudflare, { success: true, result: { state: 'Completed', result } }, ['a', 'mix'])).toEqual(decision)
+    expect(() => parseResponse(cloudflare, { success: true, result: { state: 'Queued' } }, ['a'])).toThrow()
   })
 
   test('gateway response', () => {
@@ -128,6 +146,12 @@ describe('client', () => {
     expect(error.message).toBe('openrouter answered 500: Try later (overloaded)')
     expect(error.status).toBe(500)
     expect(requests).toHaveLength(3)
+  })
+
+  test('reads the message of a Cloudflare error', async () => {
+    const { send } = respond([403, { success: false, errors: [{ code: 10000, message: 'Authentication error' }] }])
+    const error = await createClient(cloudflare, { fetch: send }).decide({}, { magic: questions.magic }).catch(e => e)
+    expect(error.message).toBe('cloudflare answered 403: Authentication error (10000)')
   })
 
   test('does not retry a refused request', async () => {

@@ -124,6 +124,8 @@ One string picks the provider and the model: everything before the first `/` is 
 | `openrouter/typesafe/jev-1.14` | OpenRouter | `openrouter.ai/api/alpha/decisions` | `OPENROUTER_API_KEY` |
 | `aimlapi/typesafe/jev-1.14` | AI/ML API | `api.aimlapi.com/v1/decisions` | `AIMLAPI_API_KEY` |
 | `typesafe/jev-latest` | TypeSafe direct | `$TYPESAFE_BASE_URL/v1/systemone` | `TYPESAFE_API_KEY` |
+| `cloudflare/@cf/cloudflare/clef` | Cloudflare Workers AI | `api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/ai/run`, the TypeSafe request as `input`, the answer under `result` | `CLOUDFLARE_API_TOKEN` |
+| `cloudflare-workers-ai/@cf/cloudflare/clef` | the same, under testeiya's names | as above | `CLOUDFLARE_API_KEY` |
 | `gateway/typesafe-ai/jev` | Vercel AI Gateway | `ai-gateway.vercel.sh/v1/decisions` | `AI_GATEWAY_API_KEY` |
 
 - The key is read from the provider's usual variable; `LINTOBOT_API_KEY` overrides it, `LINTOBOT_BASE_URL` overrides the endpoint (proxies, self-hosted).

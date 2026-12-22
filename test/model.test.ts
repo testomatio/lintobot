@@ -1,6 +1,8 @@
 import { preview } from '../src/model/debug.ts'
 import { describe, expect, test } from 'bun:test'
-import { createClient, ModelError, parseResponse, requestBody } from '../src/model/client.ts'
+import { adapterFor } from '../src/model/adapters.ts'
+import { createClient } from '../src/model/client.ts'
+import { ModelError } from '../src/model/errors.ts'
 import { FakeClient, fakeProbability } from '../src/model/fake.ts'
 import { parseModel, type Target } from '../src/model/providers.ts'
 
@@ -50,7 +52,7 @@ const questions = {
 
 describe('wire formats', () => {
   test('TypeSafe request', () => {
-    expect(requestBody(typesafe, { code: 'x' }, questions)).toEqual({
+    expect(adapterFor(typesafe).request({ code: 'x' }, questions)).toEqual({
       model: 'typesafe/jev-1.14',
       state: { code: 'x' },
       questions: {
@@ -61,7 +63,7 @@ describe('wire formats', () => {
   })
 
   test('gateway request', () => {
-    expect(requestBody(gateway, { code: 'x' }, questions)).toEqual({
+    expect(adapterFor(gateway).request({ code: 'x' }, questions)).toEqual({
       model: 'typesafe-ai/jev',
       input: '{"code":"x"}',
       questions: [
@@ -77,7 +79,7 @@ describe('wire formats', () => {
       answers: { a: { type: 'noul', noul: 0.94 }, b: { type: 'refusal' }, c: { type: 'choice', noul: 0.5 }, e: { type: 'noul', noul: 7 } },
       usage: { input_tokens: 120, output_tokens: 4, cost: 0.00001 },
     }
-    expect(parseResponse(typesafe, data, ['a', 'b', 'c', 'd', 'e'])).toEqual({
+    expect(adapterFor(typesafe).response(data, ['a', 'b', 'c', 'd', 'e'])).toEqual({
       answers: { a: 0.94, b: null, c: null, d: null, e: null },
       usage: { input_tokens: 120, output_tokens: 4, cost: 0.00001 },
       model: 'jev-1.14.0',
@@ -85,13 +87,13 @@ describe('wire formats', () => {
   })
 
   test('Workers AI: the TypeSafe request as the run input, the answer under result', () => {
-    const { model, ...input } = requestBody({ ...typesafe, model: '@cf/cloudflare/clef' }, { code: 'x' }, questions) as Record<string, unknown>
-    expect(requestBody(cloudflare, { code: 'x' }, questions)).toEqual({ model, input })
+    const { model, ...input } = adapterFor({ ...typesafe, model: '@cf/cloudflare/clef' }).request({ code: 'x' }, questions) as Record<string, unknown>
+    expect(adapterFor(cloudflare).request({ code: 'x' }, questions)).toEqual({ model, input })
     const result = { model: 'clef', answers: { a: { type: 'noul', noul: 0.94 }, mix: { type: 'choice', probabilities: { sql: 1 } } }, usage: { input_tokens: 120, output_tokens: 0 } }
     const decision = { answers: { a: 0.94, mix: { sql: 1 } }, usage: { input_tokens: 120, output_tokens: 0 }, model: 'clef' }
-    expect(parseResponse(cloudflare, { success: true, result }, ['a', 'mix'])).toEqual(decision)
-    expect(parseResponse(cloudflare, { success: true, result: { state: 'Completed', result } }, ['a', 'mix'])).toEqual(decision)
-    expect(() => parseResponse(cloudflare, { success: true, result: { state: 'Queued' } }, ['a'])).toThrow()
+    expect(adapterFor(cloudflare).response({ success: true, result }, ['a', 'mix'])).toEqual(decision)
+    expect(adapterFor(cloudflare).response({ success: true, result: { state: 'Completed', result } }, ['a', 'mix'])).toEqual(decision)
+    expect(() => adapterFor(cloudflare).response({ success: true, result: { state: 'Queued' } }, ['a'])).toThrow()
   })
 
   test('gateway response', () => {
@@ -101,7 +103,7 @@ describe('wire formats', () => {
       usage: { input_tokens: 10, output_tokens: 1 },
       provider_metadata: { gateway: { cost: '0.0004' } },
     }
-    expect(parseResponse(gateway, data, ['a', 'b'])).toEqual({
+    expect(adapterFor(gateway).response(data, ['a', 'b'])).toEqual({
       answers: { a: 0.2, b: null },
       usage: { input_tokens: 10, output_tokens: 1, cost: 0.0004 },
       model: 'jev',
@@ -177,17 +179,17 @@ describe('choice questions', () => {
   const mix = { mix: { instructions: 'Which is most of the code?', options: { code: '', sql: 'Raw SQL', other: 'None of the other options' } } }
 
   test('TypeSafe: options go as criteria, the answer is a probability per option', () => {
-    expect(requestBody(typesafe, { code: 'x' }, mix)).toEqual({
+    expect(adapterFor(typesafe).request({ code: 'x' }, mix)).toEqual({
       model: 'typesafe/jev-1.14',
       state: { code: 'x' },
       questions: { mix: { type: 'choice', instructions: 'Which is most of the code?', criteria: mix.mix.options } },
     })
     const body = { answers: { mix: { type: 'choice', choice: 'sql', probabilities: { code: 0.14, sql: 0.86, other: 0 }, confidence: 0.81 } } }
-    expect(parseResponse(typesafe, body, ['mix']).answers).toEqual({ mix: { code: 0.14, sql: 0.86, other: 0 } })
+    expect(adapterFor(typesafe).response(body, ['mix']).answers).toEqual({ mix: { code: 0.14, sql: 0.86, other: 0 } })
   })
 
   test('the gateway wire does not carry them yet, and says so', () => {
-    expect(() => requestBody(gateway, { code: 'x' }, mix)).toThrow(/composition rules are not supported through the gateway provider yet/)
+    expect(() => adapterFor(gateway).request({ code: 'x' }, mix)).toThrow(/composition rules are not supported through the gateway provider yet/)
   })
 })
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import { type Applied, type Config, resolveRules, type Rule } from '../config/load.ts'
-import { type Answer, type DecisionClient, ModelError } from '../model/client.ts'
+import type { Answer, DecisionClient } from '../model/client.ts'
+import { ModelError } from '../model/errors.ts'
 import { RuleQuestion } from '../rules/question.ts'
 import type { Lines } from '../files/pieces.ts'
 import { areas, type Part } from './areas.ts'
